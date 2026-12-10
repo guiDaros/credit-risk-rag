@@ -1,8 +1,6 @@
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-import numpy as np
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
@@ -12,21 +10,10 @@ from creditrag.api import categorical_levels, create_app
 from creditrag.cli import main
 from creditrag.explain import Explanation, FeatureContribution, explain_customer
 from creditrag.explain.labels import PROTECTED_FEATURES, PROTECTED_FLAG
-from creditrag.explain.narrative import SYSTEM_PROMPT, build_reasons
+from creditrag.explain.narrative import NO_USABLE_REASON, SYSTEM_PROMPT, build_reasons
 from creditrag.rag.answer import INSUFFICIENT_EVIDENCE
 from creditrag.rag.chunking import Chunk
-from creditrag.rag.index import VectorIndex, Vectors
 from creditrag.rag.llm import FakeLLM, LLMClient, LLMError
-
-
-class FakeEmbedder:
-    """Every text gets the same vector: retrieval itself is tested in test_rag.py."""
-
-    def embed_passages(self, texts: Sequence[str]) -> Vectors:
-        return np.ones((len(texts), 2), dtype=np.float32)
-
-    def embed_query(self, text: str) -> Vectors:
-        return self.embed_passages([text])
 
 
 class BrokenLLM:
@@ -34,10 +21,14 @@ class BrokenLLM:
         raise LLMError("could not reach Ollama")
 
 
+RULES = [
+    Chunk(id="policy-05#2", title="Review", heading="Score cut-offs", text="Above 20%: declined."),
+    Chunk(id="policy-04#2", title="Reasons", heading="Content of the notice", text="Four reasons."),
+]
+
+
 def client(model: CalibratedClassifierCV, llm: LLMClient) -> TestClient:
-    chunk = Chunk(id="policy-05#2", title="Review", heading="Cut-offs", text="Above 20%: declined.")
-    index = VectorIndex.build([chunk], FakeEmbedder())
-    return TestClient(create_app(model, index, FakeEmbedder(), llm))
+    return TestClient(create_app(model, RULES, llm))
 
 
 def as_json(row: pd.DataFrame) -> dict[str, Any]:
@@ -71,12 +62,12 @@ def test_explain_matches_the_model(
         for item in expected.top_features
     ]
     assert len(body["top_factors"]) == 5
-    assert body["explanation"] == quote
+    assert body["explanation"] == f"Decision rules:\n{quote}"
     assert body["citations"] == [
         {
             "id": "policy-05#2",
             "title": "Review",
-            "heading": "Cut-offs",
+            "heading": "Score cut-offs",
             "text": "Above 20%: declined.",
         }
     ]
@@ -86,6 +77,8 @@ def test_explain_matches_the_model(
     assert system == SYSTEM_PROMPT
     assert "Never output raw column\nnames." in system
     assert "Above 20%: declined." in prompt
+    # The notice rule is given only for a decline.
+    assert ("Four reasons." in prompt) == (expected.calibrated_probability > 0.2)
     assert all(item.label in prompt for item in reasons)
     assert not any(item.feature in prompt for item in expected.top_features)
 
@@ -174,6 +167,39 @@ def test_protected_factor_is_flagged_and_is_not_a_reason(
     [(_, prompt)] = llm.calls
     assert "applicant's age" not in prompt
     assert "family status" not in prompt
+
+
+@pytest.mark.parametrize(
+    ("probability", "feature", "direction", "needs_review"),
+    [
+        # Declined, and the only thing raising the risk is protected, unclear or nothing.
+        (0.3, "DAYS_BIRTH", "raises risk", True),
+        (0.3, "SOME_COLUMN", "raises risk", True),
+        (0.3, "AMT_CREDIT", "lowers risk", True),
+        # Declined with a reason to give, and not declined.
+        (0.3, "AMT_CREDIT", "raises risk", False),
+        (0.2, "DAYS_BIRTH", "raises risk", False),
+    ],
+)
+def test_decline_without_a_usable_reason_needs_human_review(
+    model: CalibratedClassifierCV,
+    monkeypatch: pytest.MonkeyPatch,
+    probability: float,
+    feature: str,
+    direction: Literal["raises risk", "lowers risk"],
+    needs_review: bool,
+) -> None:
+    explanation = Explanation(
+        calibrated_probability=probability,
+        base_value=0.0,
+        top_features=[FeatureContribution(feature=feature, shap_value=0.5, direction=direction)],
+    )
+    monkeypatch.setattr("creditrag.api.explain_customer", lambda model, row: explanation)
+
+    body = client(model, FakeLLM("")).post("/explain", json={}).json()
+
+    assert body["needs_human_review"] is needs_review
+    assert body["review_note"] == (NO_USABLE_REASON if needs_review else None)
 
 
 def test_unknown_keys_are_rejected(model: CalibratedClassifierCV) -> None:

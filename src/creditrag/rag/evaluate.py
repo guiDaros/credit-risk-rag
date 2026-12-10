@@ -1,14 +1,16 @@
 """Evaluate retrieval and citations on a fixed set of questions."""
 
+import csv
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-from creditrag.rag.answer import SYSTEM_PROMPT, build_prompt, parse_citations
+from creditrag.rag.answer import SYSTEM_PROMPT, build_prompt, check_reply, parse_citations
 from creditrag.rag.index import Embedder, RagError, VectorIndex
 from creditrag.rag.llm import LLMClient
 
 RECALL_K = 3
+REVIEW_COLUMNS = ("id", "question", "reference_answer", "model_answer", "citations", "correct")
 
 
 class Question(BaseModel):
@@ -16,19 +18,27 @@ class Question(BaseModel):
     question: str
     reference_answer: str
     expected_chunk_id: str
+    # Further chunks the answer needs, for questions that span two.
+    additional_chunk_ids: list[str] = []
     status: str
+    # Questions are reported by group as well as together.
+    group: str = "all"
 
 
 class QuestionResult(BaseModel):
     id: str
+    group: str
     question: str
-    expected_chunk_id: str
+    reference_answer: str
+    expected_chunk_ids: list[str]
     retrieved: list[str]
     citations: list[str]
+    # What `rag ask` would show.
+    answer: str
 
     @property
     def found(self) -> bool:
-        return self.expected_chunk_id in self.retrieved[:RECALL_K]
+        return set(self.expected_chunk_ids) <= set(self.retrieved[:RECALL_K])
 
 
 class EvalReport(BaseModel):
@@ -41,6 +51,8 @@ class EvalReport(BaseModel):
     citation_validity: float | None
     replies_with_citations: int
     results: list[QuestionResult]
+    # Ids of every chunk, to tell valid citations from invented ones.
+    corpus: set[str]
 
 
 def load_questions(path: Path) -> list[Question]:
@@ -64,7 +76,12 @@ def evaluate(
     citation is valid if its chunk exists anywhere in the corpus, retrieved or not.
     """
     corpus = {chunk.id for chunk in index.chunks}
-    unknown = sorted({item.expected_chunk_id for item in questions} - corpus)
+    expected = {
+        chunk_id
+        for item in questions
+        for chunk_id in [item.expected_chunk_id, *item.additional_chunk_ids]
+    }
+    unknown = sorted(expected - corpus)
     if unknown:
         raise RagError(f"expected chunks are not in the index: {', '.join(unknown)}")
     results = []
@@ -74,10 +91,13 @@ def evaluate(
         results.append(
             QuestionResult(
                 id=item.id,
+                group=item.group,
                 question=item.question,
-                expected_chunk_id=item.expected_chunk_id,
+                reference_answer=item.reference_answer,
+                expected_chunk_ids=[item.expected_chunk_id, *item.additional_chunk_ids],
                 retrieved=[hit.chunk.id for hit in hits],
                 citations=parse_citations(reply),
+                answer=check_reply(reply, hits).text,
             )
         )
     citations = [chunk_id for result in results for chunk_id in result.citations]
@@ -90,7 +110,37 @@ def evaluate(
         citation_validity=valid / len(citations) if citations else None,
         replies_with_citations=sum(bool(result.citations) for result in results),
         results=results,
+        corpus=corpus,
     )
+
+
+def write_review(report: EvalReport, path: Path) -> None:
+    """Write the answers for a person to mark. The `correct` column is left empty.
+
+    Raises RagError rather than overwrite a file that already has marks in it.
+    """
+    try:
+        if path.is_file():
+            with path.open(encoding="utf-8-sig", newline="") as file:
+                if any((row.get("correct") or "").strip() for row in csv.DictReader(file)):
+                    raise RagError(f"{path} already has marks in its correct column")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(REVIEW_COLUMNS)
+            for result in report.results:
+                writer.writerow(
+                    [
+                        result.id,
+                        result.question,
+                        result.reference_answer,
+                        result.answer,
+                        " ".join(result.citations),
+                        "",
+                    ]
+                )
+    except OSError as exc:
+        raise RagError(f"could not write {path}: {exc}") from exc
 
 
 def format_report(report: EvalReport) -> str:
@@ -102,11 +152,24 @@ def format_report(report: EvalReport) -> str:
         f"citation validity:      {validity} ({report.valid_citations}/{report.citations})",
         f"replies with citations: {report.replies_with_citations}/{report.questions}",
     ]
+    groups = list(dict.fromkeys(result.group for result in report.results))
+    if len(groups) > 1:
+        lines.append(f"\n{'group':10} {f'recall@{RECALL_K}':>9} {'citations':>10} {'cited':>6}")
+        for group in groups:
+            members = [result for result in report.results if result.group == group]
+            hits = sum(result.found for result in members)
+            written = [chunk_id for result in members for chunk_id in result.citations]
+            ok = sum(chunk_id in report.corpus for chunk_id in written)
+            cited = sum(bool(result.citations) for result in members)
+            lines.append(
+                f"{group:10} {f'{hits}/{len(members)}':>9} {f'{ok}/{len(written)}':>10} "
+                f"{f'{cited}/{len(members)}':>6}"
+            )
     misses = [result for result in report.results if not result.found]
     if misses:
         lines.append(f"\nExpected chunk not in the top {RECALL_K}:")
         lines += [
-            f"  {result.id}: expected {result.expected_chunk_id}, "
+            f"  {result.id}: expected {', '.join(result.expected_chunk_ids)}, "
             f"got {', '.join(result.retrieved[:RECALL_K])}"
             for result in misses
         ]

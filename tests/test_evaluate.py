@@ -5,7 +5,13 @@ import numpy as np
 import pytest
 
 from creditrag.rag.chunking import Chunk, load_chunks
-from creditrag.rag.evaluate import Question, evaluate, format_report, load_questions
+from creditrag.rag.evaluate import (
+    Question,
+    evaluate,
+    format_report,
+    load_questions,
+    write_review,
+)
 from creditrag.rag.index import RagError, VectorIndex, Vectors
 from creditrag.rag.llm import FakeLLM
 
@@ -40,9 +46,13 @@ def test_questions_file_matches_the_corpus() -> None:
     questions = load_questions(DATA_DIR / "eval" / "questions.jsonl")
     corpus = {chunk.id for chunk in load_chunks(DATA_DIR / "docs")}
 
-    assert len(questions) == 30
-    assert len({item.id for item in questions}) == 30
-    assert {item.expected_chunk_id for item in questions} <= corpus
+    assert [item.group for item in questions] == (
+        ["original"] * 30 + ["harder"] * 10 + ["held-out"] * 10
+    )
+    assert len({item.id for item in questions}) == 50
+    assert all(item.status.startswith("draft") for item in questions)
+    for item in questions:
+        assert {item.expected_chunk_id, *item.additional_chunk_ids} <= corpus, item.id
 
 
 def test_evaluate_counts_recall_and_citations_from_the_raw_reply() -> None:
@@ -80,6 +90,47 @@ def test_report_lists_the_questions_with_no_citation() -> None:
     report = evaluate(questions, index(), RankedEmbedder(), OneCitationLLM(""))
 
     assert format_report(report).endswith("Questions with no citation:\n  q02: Second?")
+
+
+def test_report_breaks_the_numbers_down_by_group() -> None:
+    questions = [
+        question("policy-01#1").model_copy(update={"group": "tuning"}),
+        question("policy-01#4").model_copy(update={"group": "held-out"}),
+    ]
+    llm = FakeLLM("A [policy-01#1][policy-09#1].")
+
+    report = format_report(evaluate(questions, index(), RankedEmbedder(), llm))
+
+    rows = [line.split() for line in report.splitlines()]
+    assert ["tuning", "1/1", "1/2", "1/1"] in rows
+    assert ["held-out", "0/1", "1/2", "1/1"] in rows
+
+
+def test_recall_needs_every_expected_chunk() -> None:
+    both = question("policy-01#1").model_copy(update={"additional_chunk_ids": ["policy-01#4"]})
+
+    report = evaluate([both], index(), RankedEmbedder(), FakeLLM("A [policy-01#1]."))
+
+    assert report.recall_at_3 == 0.0
+
+
+def test_review_file_has_empty_marks_and_keeps_filled_ones(tmp_path: Path) -> None:
+    report = evaluate(
+        [question("policy-01#1")], index(), RankedEmbedder(), FakeLLM("A [policy-01#1].")
+    )
+    path = tmp_path / "review.csv"
+
+    write_review(report, path)
+    write_review(report, path)
+
+    assert path.read_text(encoding="utf-8").splitlines() == [
+        "id,question,reference_answer,model_answer,citations,correct",
+        "q,?,A.,A [policy-01#1].,policy-01#1,",
+    ]
+    marked = path.read_text(encoding="utf-8").replace("policy-01#1,\n", "policy-01#1,1\n")
+    path.write_text(marked, encoding="utf-8")
+    with pytest.raises(RagError, match="already has marks"):
+        write_review(report, path)
 
 
 def test_evaluate_rejects_an_expected_chunk_that_is_not_indexed() -> None:

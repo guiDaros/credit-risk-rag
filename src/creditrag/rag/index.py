@@ -1,4 +1,4 @@
-"""Embed chunks and search them with FAISS."""
+"""Embed chunks and search them by meaning (FAISS) and by words (BM25)."""
 
 from collections.abc import Sequence
 from pathlib import Path
@@ -9,12 +9,15 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import BaseModel, TypeAdapter
 
+from creditrag.rag.bm25 import BM25
 from creditrag.rag.chunking import Chunk, load_chunks
 
 EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
 INDEX_FILENAME = "index.faiss"
 CHUNKS_FILENAME = "chunks.json"
 TOP_K = 4
+# Reciprocal rank fusion: the usual constant, which keeps one first place from dominating.
+RRF_CONSTANT = 60
 
 Vectors = npt.NDArray[np.float32]
 
@@ -72,6 +75,7 @@ class VectorIndex:
             raise RagError(f"index has {index.ntotal} vectors for {len(chunks)} chunks")
         self.chunks = chunks
         self._index = index
+        self._words = BM25([f"{c.title} {c.heading} {c.text}" for c in chunks])
 
     @classmethod
     def build(cls, chunks: list[Chunk], embedder: Embedder) -> "VectorIndex":
@@ -83,14 +87,24 @@ class VectorIndex:
         return cls(chunks, index)
 
     def search(self, query: str, embedder: Embedder, k: int = TOP_K) -> list[Hit]:
-        """Return the `k` chunks most similar to the query, best first."""
-        scores, positions = self._index.search(
-            embedder.embed_query(query), min(k, len(self.chunks))
+        """Return the `k` best chunks, best first.
+
+        The ranking by embedding similarity and the ranking by shared words are merged by
+        reciprocal rank fusion. A hit's score is the fused one, not a cosine similarity.
+        """
+        _, positions = self._index.search(embedder.embed_query(query), len(self.chunks))
+        scores = {
+            int(position): 1 / (RRF_CONSTANT + rank)
+            for rank, position in enumerate(positions[0], 1)
+        }
+        words = self._words.scores(query)
+        matching = sorted(
+            (i for i, score in enumerate(words) if score > 0), key=lambda i: -words[i]
         )
-        return [
-            Hit(chunk=self.chunks[position], score=float(score))
-            for score, position in zip(scores[0], positions[0], strict=True)
-        ]
+        for rank, position in enumerate(matching, 1):
+            scores[position] += 1 / (RRF_CONSTANT + rank)
+        best = sorted(scores, key=lambda i: -scores[i])[:k]
+        return [Hit(chunk=self.chunks[i], score=scores[i]) for i in best]
 
     def save(self, index_dir: Path) -> None:
         index_dir.mkdir(parents=True, exist_ok=True)

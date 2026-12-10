@@ -1,4 +1,4 @@
-"""HTTP API: score one applicant and explain the score with SHAP and the policy documents."""
+"""HTTP API: score one applicant and explain the score with SHAP and the decision rules."""
 
 import sys
 from collections.abc import Mapping
@@ -15,16 +15,19 @@ from sklearn.calibration import CalibratedClassifierCV
 from creditrag.config import Settings
 from creditrag.explain import ExplainError, FeatureContribution, explain_customer
 from creditrag.explain.labels import PROTECTED_FEATURES, PROTECTED_FLAG
-from creditrag.explain.narrative import Reason, build_reasons, explain_with_policy
-from creditrag.model import MODEL_FILENAME
-from creditrag.rag.index import E5Embedder, Embedder, VectorIndex
-from creditrag.rag.llm import LLMClient, LLMError, create_llm
-
-# Retrieval uses this fixed text: feature names and numbers would pull in unrelated chunks.
-RETRIEVAL_QUERY = (
-    "Which score cut-offs apply to the probability of default, "
-    "and how are the main model factors given as reasons?"
+from creditrag.explain.narrative import (
+    NO_USABLE_REASON,
+    Reason,
+    build_reasons,
+    check_decision_rules,
+    decision_chunks,
+    explain_with_policy,
+    lacks_decline_reason,
 )
+from creditrag.model import MODEL_FILENAME
+from creditrag.rag.chunking import Chunk
+from creditrag.rag.index import VectorIndex
+from creditrag.rag.llm import LLMClient, LLMError, create_llm
 
 
 class Citation(BaseModel):
@@ -45,6 +48,9 @@ class ExplainResponse(BaseModel):
     # Chosen by code from top_factors. The language model has no say in them.
     reasons: list[Reason]
     explanation: str
+    # True, with a note, for a decline that has no reason to give.
+    needs_human_review: bool
+    review_note: str | None
     citations: list[Citation]
 
 
@@ -89,9 +95,7 @@ def feature_row(model: CalibratedClassifierCV, values: Mapping[str, Any]) -> pd.
     return pd.DataFrame(columns)
 
 
-def create_app(
-    model: CalibratedClassifierCV, index: VectorIndex, embedder: Embedder, llm: LLMClient
-) -> FastAPI:
+def create_app(model: CalibratedClassifierCV, chunks: list[Chunk], llm: LLMClient) -> FastAPI:
     app = FastAPI(title="credit-risk-rag")
 
     @app.get("/health")
@@ -106,12 +110,13 @@ def create_app(
             raise HTTPException(status_code=422, detail=exc.args[0]) from exc
         explanation = explain_customer(model, row)
         reasons = build_reasons(explanation)
-        hits = index.search(RETRIEVAL_QUERY, embedder)
+        rules = decision_chunks(explanation.calibrated_probability, chunks)
         try:
-            answer = explain_with_policy(explanation.calibrated_probability, reasons, hits, llm)
+            answer = explain_with_policy(explanation.calibrated_probability, reasons, rules, llm)
         except LLMError as exc:
             structlog.get_logger().error("explain_failed", error=str(exc))
             raise HTTPException(status_code=503, detail="language model unavailable") from exc
+        needs_review = lacks_decline_reason(explanation.calibrated_probability, reasons)
         return ExplainResponse(
             probability=explanation.calibrated_probability,
             top_factors=[
@@ -123,15 +128,10 @@ def create_app(
             ],
             reasons=reasons,
             explanation=answer.text,
+            needs_human_review=needs_review,
+            review_note=NO_USABLE_REASON if needs_review else None,
             citations=[
-                Citation(
-                    id=hit.chunk.id,
-                    title=hit.chunk.title,
-                    heading=hit.chunk.heading,
-                    text=hit.chunk.text,
-                )
-                for hit in hits
-                if hit.chunk.id in answer.citations
+                Citation(**chunk.model_dump()) for chunk in rules if chunk.id in answer.citations
             ],
         )
 
@@ -146,7 +146,7 @@ def load_app(settings: Settings) -> FastAPI:
     model_path = settings.model_dir / MODEL_FILENAME
     if not model_path.is_file():
         raise ExplainError(f"model not found: {model_path} (run `creditrag model train` first)")
-    # The cheap checks come first: loading the embedding model takes seconds.
-    index = VectorIndex.load(settings.index_dir)
+    chunks = VectorIndex.load(settings.index_dir).chunks
+    check_decision_rules(chunks)
     llm = create_llm(settings)
-    return create_app(joblib.load(model_path), index, E5Embedder(), llm)
+    return create_app(joblib.load(model_path), chunks, llm)

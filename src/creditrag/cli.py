@@ -16,7 +16,7 @@ from creditrag.explain import ExplainError, explain_applicant, format_explanatio
 from creditrag.logging import configure_logging
 from creditrag.model import train_model
 from creditrag.rag.answer import answer_question
-from creditrag.rag.evaluate import evaluate, format_report, load_questions
+from creditrag.rag.evaluate import evaluate, format_report, load_questions, write_review
 from creditrag.rag.index import E5Embedder, RagError, VectorIndex, build_index
 from creditrag.rag.llm import LLMError, create_llm
 
@@ -74,6 +74,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--path",
         type=Path,
         help="questions file (default: <data_dir>/eval/questions.jsonl)",
+    )
+    eval_rag.add_argument(
+        "--review", type=Path, help="also write the answers to this CSV file, to be marked"
     )
     eval_rag.set_defaults(handler=run_eval_rag)
 
@@ -167,6 +170,8 @@ def run_eval_rag(args: argparse.Namespace) -> None:
         index = VectorIndex.load(settings.index_dir)
         llm = create_llm(settings)
         report = evaluate(questions, index, E5Embedder(), llm)
+        if args.review:
+            write_review(report, args.review)
     except (RagError, LLMError) as exc:
         log.error("eval_rag_failed", error=str(exc))
         raise SystemExit(1) from exc

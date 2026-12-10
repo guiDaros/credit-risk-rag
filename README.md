@@ -11,7 +11,8 @@ project puts the three together:
 
 - a LightGBM model, calibrated so that its output reads as a probability of default;
 - SHAP values that name the factors behind each score;
-- retrieval over policy documents, and a language model that quotes or cites them.
+- policy documents that a language model answers questions about, with citations, and quotes
+  decision rules from.
 
 **The model does not choose reasons.** Code takes the reasons for a score from the top SHAP
 factors and gives each a fixed plain-language label. The language model may only copy those
@@ -26,15 +27,14 @@ decisions about real applicants.
 flowchart LR
     subgraph build["Build, run once"]
         csv[("application_train.csv")] -->|model train| model[("models/model.joblib")]
-        docs[("data/docs")] -->|rag index| index[("models/rag/ FAISS")]
+        docs[("data/docs")] -->|rag index| index[("models/rag/ FAISS + chunks")]
     end
 
     client([Client]) -->|POST /explain| api["FastAPI"]
     api -->|features| model
     model -->|probability + SHAP factors| api
     api -->|top factors| reasons["reasons: labels from a lookup table"]
-    api -->|fixed query| index
-    index -->|4 chunks| llm["Ollama (or Anthropic API)"]
+    index -->|2 mapped rule chunks| llm["Ollama (or Anthropic API)"]
     reasons -->|labels, directions, probability| llm
     llm -->|reply| check{"every line a label or a quote?"}
     check -->|yes| answer["explanation + citations"]
@@ -42,9 +42,10 @@ flowchart LR
     reasons --> response["response, with or without explanation"]
 ```
 
-`creditrag rag ask` uses the same retrieval and language model, with your question in place of the
-applicant. It writes free text, and only checks that the reply cites a retrieved chunk. Design decisions are recorded in [docs/adr](docs/adr), and the model is
-described in the [model card](docs/model-card.md).
+`creditrag rag ask` is separate: it searches the index for your question, by meaning and by shared
+words, and sends the four best chunks to the language model. It writes free text, and only checks
+that the reply cites one of them. Design decisions are recorded in [docs/adr](docs/adr), and the
+model is described in the [model card](docs/model-card.md).
 
 ## How to run
 
@@ -85,7 +86,7 @@ docker compose down
 ```
 
 - The port is published to this machine only. Set `CREDITRAG_PORT` if 8000 is taken.
-- The container downloads the embedding model on its first start and keeps it in a named volume.
+- The API embeds nothing, so the container downloads no model.
 - On Linux, Ollama listens on `127.0.0.1` by default, which a container cannot reach. Start it with
   `OLLAMA_HOST` set to an address the container can reach, and keep that port closed to your network.
 - Compose passes `CREDITRAG_LLM_PROVIDER` and `CREDITRAG_ANTHROPIC_API_KEY` through from your
@@ -97,6 +98,7 @@ docker compose down
 uv run creditrag explain --sk-id-curr 100002                    # one applicant's score and factors
 uv run creditrag rag ask "How recent must the latest payslip be?"
 uv run creditrag eval rag                                       # evaluate retrieval and citations
+uv run creditrag eval rag --review data/eval/review.csv         # and save the answers to mark
 ```
 
 `data check`, `model train` and `explain` accept `--path` for another CSV file. Run `rag index` again
@@ -123,11 +125,32 @@ The reply has:
   so it is there even when the explanation is withheld. A factor that lowers risk is listed too,
   so filter on `direction` before using these as reasons to decline.
 - `explanation`: lines that copy a reason or quote the policy, or `insufficient evidence`.
+- `needs_human_review` and `review_note`: `true`, with a note, when the probability is above the
+  policy's 20% decline cut-off and no reason is usable. A usable reason raises the risk and has a
+  label other than "another item of application data".
 - `citations`: id, title, heading and text of each quoted chunk.
 
 The labels are in [labels.py](src/creditrag/explain/labels.py). They were written by hand from the
 column names, for features that often reach the top five. Other unprotected features read
 "another item of application data".
+
+- A feature that is left out or `null` is treated as missing. Sending only a few features, as above,
+  gives a score for a mostly empty application.
+- An unknown feature, a non-numeric value for a numeric feature or a category the model was not
+  trained with is rejected with status 422. `CODE_GENDER` is not a feature, so it is rejected too.
+- SHAP values are in log-odds of the raw LightGBM score, not of the calibrated probability. They are
+  averaged over the three calibration folds.
+- The language model gets the probability and the factor labels and directions, not the column
+  names or the values you sent.
+- `/explain` does not search the policy. It gives the model only the chunks of two decision-level
+  rules, mapped by id in `DECISION_RULES`: the score cut-offs (`policy-05#2`) and, for a decline,
+  the content of the notice (`policy-04#2`). No quote is tied to a factor. The factors come first
+  in the text and the quotes follow under "Decision rules:".
+- The explanation is withheld if any line is not an exact reason or a whole-sentence quote from
+  those chunks. With the default model, the explanation kept its text for 9 of 10 applicants tried
+  on 2026-12-10.
+- If the language model cannot be reached, the status is 503.
+- There is no authentication.
 
 ### Features never given as reasons
 
@@ -142,22 +165,6 @@ Age and family status are protected characteristics in many jurisdictions, and t
 policy says that protected characteristics are never given as reasons. The model still uses these
 columns, so they still move the probability and appear in `top_factors`. The explanation is also
 withheld if the language model's reply names age or family status, even inside a policy quote.
-
-
-
-- A feature that is left out or `null` is treated as missing. Sending only a few features, as above,
-  gives a score for a mostly empty application.
-- An unknown feature, a non-numeric value for a numeric feature or a category the model was not
-  trained with is rejected with status 422. `CODE_GENDER` is not a feature, so it is rejected too.
-- SHAP values are in log-odds of the raw LightGBM score, not of the calibrated probability. They are
-  averaged over the three calibration folds.
-- The language model gets the probability and the factor labels and directions, not the column
-  names or the values you sent.
-- The explanation is withheld if any line is not an exact reason or a whole-sentence quote from a
-  retrieved chunk. With the default model this happened for 4 of 10 applicants tried on
-  2026-12-10.
-- If the language model cannot be reached, the status is 503.
-- There is no authentication.
 
 ### Settings
 
@@ -190,24 +197,36 @@ Gender is not a model input.
 
 ### Retrieval and citations
 
-From `creditrag eval rag` on 2026-12-10, with the default local model, 23 chunks and the 30 questions
+From `creditrag eval rag` on 2026-12-10, with the default local model, 23 chunks and the 50 questions
 in [data/eval/questions.jsonl](data/eval/questions.jsonl).
 
-| Metric                             | Value          |
-| ---------------------------------- | -------------- |
-| recall@3                           | 96.7% (29/30)  |
-| Citation validity                  | 100.0% (28/28) |
-| Replies with at least one citation | 28/30          |
+| Metric                             | q01–q30        | q31–q40        | q41–q50        |
+| ---------------------------------- | -------------- | -------------- | -------------- |
+| Used to choose the retrieval       | yes            | yes            | **no**         |
+| recall@3                           | 30/30          | 9/10           | 9/10           |
+| Citation validity                  | 100.0% (29/29) | 100.0% (18/18) | 100.0% (11/11) |
+| Replies with at least one citation | 29/30          | 10/10          | 10/10          |
 
-- **recall@3**: the expected chunk is among the first three retrieved.
+- **Tuning set and held-out set.** Adding BM25 word matching was chosen by comparing options on
+  q01–q40: q01–q30 are simple questions and q31–q40 have two parts or need two chunks. Their numbers
+  are optimistic. q41–q50 were written afterwards and nothing was changed to suit them, but they have
+  the same author and source documents.
+- **recall@3**: every expected chunk is among the first three retrieved. `rag ask` sends four to the
+  model.
 - **Citation validity**: of the ids such as `[policy-02#2]` that the model wrote, the share that
   exist in the corpus. It is measured before invalid ids are removed from the answer.
 - A reply without a citation is shown to the user as `insufficient evidence`. Every question here can
-  be answered from the policy.
+  be answered from the policy. The one refused is q04, about "selling a car". The policy rule covers
+  "the sale of an asset", and the model applies it when that chunk comes first, but not when another
+  chunk is ranked above it, as here.
+
+A cited answer can still be wrong. On q50, retrieval missed both chunks about identity and address,
+and the model offered a bank account as proof of both, citing the eligibility rules.
 
 The questions are a **draft awaiting human review**. They were written with an AI assistant from the
-same documents they test, so they are likely easier than real ones. The reference answers are for the
-reviewer: **answer correctness is not measured**.
+same documents they test, so they are likely easier than real ones. **Answer correctness is not
+measured yet**: [data/eval/review.csv](data/eval/review.csv) holds the answers for a person to mark
+in its `correct` column (0 or 1).
 
 ## Limitations
 
@@ -221,11 +240,18 @@ reviewer: **answer correctness is not measured**.
 - **No production deploy.** There is no authentication, rate limiting, monitoring or drift detection,
   and the project has only been run locally.
 - **Citations are not proof.** In `rag ask`, a valid citation shows which excerpt the model points
-  to, not that the excerpt supports the statement. In `/explain`, quotes are exact, but the model
-  chooses them and they may not be the ones that apply to the applicant.
+  to, not that the excerpt supports the statement. In `/explain`, quotes are exact.
 - **Age and family status still affect the score.** Leaving them out of the reasons changes what is
-  said, not what the model does, and the reasons may then omit a factor that mattered. Other
-  columns, such as `NAME_INCOME_TYPE`, `NAME_HOUSING_TYPE` and `DAYS_EMPLOYED`, may act as proxies
-  and are not excluded.
+  said, not what the model does, and the reasons may then omit a factor that mattered.
+- **Possible proxies are not excluded.** `NAME_INCOME_TYPE` (it has values such as pensioner and
+  maternity leave), `NAME_HOUSING_TYPE` (such as living with parents) and `DAYS_EMPLOYED` (which
+  tends to grow with age) may carry age or family information. They can be given as reasons.
+  Whether they act as proxies has not been measured.
+- **The decision rules are quoted, not applied.** The model chooses which sentences of the two
+  mapped chunks to quote. It may quote cut-offs that do not apply to the applicant, or leave out
+  the notice rule on a decline.
+- **No policy per factor.** The policy has no rule about most model factors, so `/explain` links
+  none to them. Picking quotes by similarity to the reason labels was tried and rejected: the
+  nearest sentence for an external score was "R03 recent arrears or default".
 
 See the [model card](docs/model-card.md) for more on the model.

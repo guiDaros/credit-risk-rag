@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
@@ -8,20 +10,26 @@ from creditrag.explain.labels import (
     PROTECTED_FEATURES,
     feature_label,
 )
-from creditrag.explain.narrative import Reason, build_reasons, validate_reply
+from creditrag.explain.narrative import (
+    DECLINE_ABOVE,
+    Reason,
+    build_reasons,
+    check_decision_rules,
+    decision_chunks,
+    validate_reply,
+)
 from creditrag.rag.answer import INSUFFICIENT_EVIDENCE
-from creditrag.rag.chunking import Chunk
-from creditrag.rag.index import Hit
+from creditrag.rag.chunking import Chunk, load_chunks
+from creditrag.rag.index import RagError
 
 REASONS = [Reason(label="the amount of the loan", direction="raises risk")]
 FACTOR = "Factor: the amount of the loan (raises risk)"
 QUOTE = 'Policy [policy-05#2]: "Above 20% the application is declined."'
 
 
-def hits() -> list[Hit]:
+def rules() -> list[Chunk]:
     text = "Below 10% can be approved.\nAbove 20% the application\nis declined."
-    chunk = Chunk(id="policy-05#2", title="T", heading="H", text=text)
-    return [Hit(chunk=chunk, score=1.0)]
+    return [Chunk(id="policy-05#2", title="T", heading="Score cut-offs", text=text)]
 
 
 def test_reasons_are_the_labelled_top_factors() -> None:
@@ -46,9 +54,9 @@ def test_labels_are_not_column_names() -> None:
 
 
 def test_valid_reply_is_accepted() -> None:
-    answer = validate_reply(f"{FACTOR}\n\n{QUOTE}\n{QUOTE}\n", REASONS, hits())
+    answer = validate_reply(f"{FACTOR}\n\n{QUOTE}\n{QUOTE}\n", REASONS, rules())
 
-    assert answer.text == f"{FACTOR}\n{QUOTE}"
+    assert answer.text == f"{FACTOR}\nDecision rules:\n{QUOTE}"
     assert answer.citations == ["policy-05#2"]
 
 
@@ -59,15 +67,18 @@ def test_valid_reply_is_accepted() -> None:
         "Factor: high debt payments relative to income (raises risk)",
         "Factor: the amount of the loan (lowers risk)",
         "The applicant has made many recent credit applications.",
-        # A chunk that was not retrieved.
+        # A chunk the model was not given.
         'Policy [policy-04#2]: "Above 20% the application is declined."',
         # The model's own wording, and part of a sentence, attributed to the policy.
         'Policy [policy-05#2]: "Raw column names are not used."',
         'Policy [policy-05#2]: "the application is declined."',
+        # A quote on a factor line, and a quote from a rule that is not about the decision.
+        f"{FACTOR} {QUOTE}",
+        'Policy [policy-04#4]: "Per-applicant SHAP values may be used."',
     ],
 )
 def test_reply_with_an_untraceable_line_is_rejected(line: str) -> None:
-    answer = validate_reply(f"{FACTOR}\n{QUOTE}\n{line}", REASONS, hits())
+    answer = validate_reply(f"{FACTOR}\n{QUOTE}\n{line}", REASONS, rules())
 
     assert answer.text == INSUFFICIENT_EVIDENCE
     assert answer.citations == []
@@ -78,9 +89,32 @@ def test_consecutive_sentences_and_swapped_quote_marks_are_accepted() -> None:
     chunk = Chunk(id="policy-04#2", title="T", heading="H", text=text)
     reply = "Policy [policy-04#2]: \"Reasons are specific. 'Low score' is not valid.\""
 
-    answer = validate_reply(reply, REASONS, [Hit(chunk=chunk, score=1.0)])
+    answer = validate_reply(reply, REASONS, [chunk])
 
     assert answer.citations == ["policy-04#2"]
+
+
+def test_a_factor_line_never_carries_a_policy_quote() -> None:
+    reasons = [*REASONS, Reason(label="the type of loan", direction="lowers risk")]
+    other = "Factor: the type of loan (lowers risk)"
+    below = 'Policy [policy-05#2]: "Below 10% can be approved."'
+
+    # The model puts a quote after each factor.
+    answer = validate_reply(f"{FACTOR}\n{QUOTE}\n{other}\n{below}", reasons, rules())
+
+    lines = answer.text.splitlines()
+    assert lines == [FACTOR, other, "Decision rules:", QUOTE, below]
+    assert not any("Policy [" in line for line in lines if line.startswith("Factor:"))
+
+
+def test_decision_rules_match_the_policy_documents() -> None:
+    chunks = load_chunks(Path(__file__).parents[1] / "data" / "docs")
+
+    check_decision_rules(chunks)
+    assert [chunk.id for chunk in decision_chunks(0.2, chunks)] == ["policy-05#2"]
+    assert [chunk.id for chunk in decision_chunks(0.21, chunks)] == ["policy-05#2", "policy-04#2"]
+    with pytest.raises(RagError, match="decline cut-off"):
+        check_decision_rules([chunk for chunk in chunks if chunk.id != "policy-05#2"])
 
 
 def test_protected_features_are_model_columns_without_a_label(features: pd.DataFrame) -> None:
@@ -93,7 +127,7 @@ def test_no_label_is_taken_for_a_protected_mention() -> None:
         reason = Reason(label=label, direction="raises risk")
         reply = f"Factor: {label} (raises risk)\n{QUOTE}"
 
-        assert validate_reply(reply, [reason], hits()).citations == ["policy-05#2"], label
+        assert validate_reply(reply, [reason], rules()).citations == ["policy-05#2"], label
 
 
 @pytest.mark.parametrize(
@@ -109,10 +143,18 @@ def test_protected_mention_is_rejected_even_in_a_quote(sentence: str) -> None:
     chunk = Chunk(id="policy-01#4", title="T", heading="H", text=sentence)
     reply = f'Policy [policy-01#4]: "{sentence}"'
 
-    answer = validate_reply(reply, REASONS, [Hit(chunk=chunk, score=1.0)])
+    answer = validate_reply(reply, REASONS, [chunk])
 
     assert answer.text == INSUFFICIENT_EVIDENCE
 
 
+def test_decline_cut_off_matches_the_policy() -> None:
+    policy = Path(__file__).parents[1] / "data" / "docs" / "policy-05-manual-review.md"
+
+    assert f"Above {DECLINE_ABOVE:.0%} the application is declined" in " ".join(
+        policy.read_text(encoding="utf-8").split()
+    )
+
+
 def test_reply_without_a_citation_is_rejected() -> None:
-    assert validate_reply(FACTOR, REASONS, hits()).text == INSUFFICIENT_EVIDENCE
+    assert validate_reply(FACTOR, REASONS, rules()).text == INSUFFICIENT_EVIDENCE
