@@ -15,6 +15,7 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
     model_dir: Path = Path("models")
+    random_state: int = 42
 
     @property
     def application_path(self) -> Path:
