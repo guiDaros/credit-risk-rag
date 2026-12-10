@@ -10,6 +10,7 @@ import structlog
 
 from creditrag.config import Settings
 from creditrag.data import DataCheckError, check_applications
+from creditrag.explain import ExplainError, explain_applicant, format_explanation
 from creditrag.logging import configure_logging
 from creditrag.model import train_model
 
@@ -43,6 +44,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     train.set_defaults(handler=run_model_train)
 
+    explain = commands.add_parser("explain", help="explain the score of one applicant")
+    explain.add_argument("--sk-id-curr", type=int, required=True, help="applicant to explain")
+    explain.add_argument(
+        "--path",
+        type=Path,
+        help="CSV file with the applicant (default: <data_dir>/raw/application_train.csv)",
+    )
+    explain.set_defaults(handler=run_explain)
+
     return parser
 
 
@@ -73,6 +83,18 @@ def run_model_train(args: argparse.Namespace) -> None:
         random_state=settings.random_state,
         **asdict(metrics),
     )
+
+
+def run_explain(args: argparse.Namespace) -> None:
+    log = structlog.get_logger()
+    settings = Settings()
+    path: Path = args.path or settings.application_path
+    try:
+        explanation = explain_applicant(path, settings.model_dir, args.sk_id_curr)
+    except (DataCheckError, ExplainError) as exc:
+        log.error("explain_failed", path=str(path), error=str(exc))
+        raise SystemExit(1) from exc
+    print(format_explanation(args.sk_id_curr, explanation))
 
 
 def main(argv: Sequence[str] | None = None) -> None:

@@ -48,3 +48,17 @@ with the default seed, the test metrics are:
 | 0.7576 | 0.3799 | 0.5152 | 0.0677 |
 
 Gender is not a model input. See the [model card](docs/model-card.md) for details and limitations.
+
+## Explanations
+
+Show one applicant's calibrated probability of default and the five features that moved their score
+the most:
+
+```sh
+uv run creditrag explain --sk-id-curr 100002    # or add: --path path/to/file.csv
+```
+
+The SHAP values explain the raw LightGBM score (log-odds), not the calibrated probability. The model
+holds one booster per calibration fold, so the base value and SHAP values are averages over the three:
+together they add up to the mean raw score. The calibrated probability is computed by calibrating
+each booster separately, so it cannot be derived from that mean.
