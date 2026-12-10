@@ -13,9 +13,10 @@ from pydantic import BaseModel
 from sklearn.calibration import CalibratedClassifierCV
 
 from creditrag.config import Settings
-from creditrag.explain import ExplainError, Explanation, FeatureContribution, explain_customer
+from creditrag.explain import ExplainError, FeatureContribution, explain_customer
+from creditrag.explain.labels import PROTECTED_FEATURES, PROTECTED_FLAG
+from creditrag.explain.narrative import Reason, build_reasons, explain_with_policy
 from creditrag.model import MODEL_FILENAME
-from creditrag.rag.answer import answer_question
 from creditrag.rag.index import E5Embedder, Embedder, VectorIndex
 from creditrag.rag.llm import LLMClient, LLMError, create_llm
 
@@ -33,9 +34,16 @@ class Citation(BaseModel):
     text: str
 
 
+class TopFactor(FeatureContribution):
+    # Set when the feature is protected, and so is not among the reasons.
+    flag: str | None = None
+
+
 class ExplainResponse(BaseModel):
     probability: float
-    top_factors: list[FeatureContribution]
+    top_factors: list[TopFactor]
+    # Chosen by code from top_factors. The language model has no say in them.
+    reasons: list[Reason]
     explanation: str
     citations: list[Citation]
 
@@ -81,18 +89,6 @@ def feature_row(model: CalibratedClassifierCV, values: Mapping[str, Any]) -> pd.
     return pd.DataFrame(columns)
 
 
-def policy_question(explanation: Explanation) -> str:
-    # Feature names and directions only: the applicant's values are not sent to the language model.
-    factors = "\n".join(f"- {item.feature} ({item.direction})" for item in explanation.top_features)
-    return (
-        "A model estimates this applicant's calibrated probability of default at "
-        f"{explanation.calibrated_probability:.1%}. The factors that moved the score most are:\n"
-        f"{factors}\n"
-        "In at most four sentences, say what the policy requires for an application with this "
-        "probability and how these factors may be used as reasons."
-    )
-
-
 def create_app(
     model: CalibratedClassifierCV, index: VectorIndex, embedder: Embedder, llm: LLMClient
 ) -> FastAPI:
@@ -109,15 +105,23 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=exc.args[0]) from exc
         explanation = explain_customer(model, row)
+        reasons = build_reasons(explanation)
         hits = index.search(RETRIEVAL_QUERY, embedder)
         try:
-            answer = answer_question(policy_question(explanation), hits, llm)
+            answer = explain_with_policy(explanation.calibrated_probability, reasons, hits, llm)
         except LLMError as exc:
             structlog.get_logger().error("explain_failed", error=str(exc))
             raise HTTPException(status_code=503, detail="language model unavailable") from exc
         return ExplainResponse(
             probability=explanation.calibrated_probability,
-            top_factors=explanation.top_features,
+            top_factors=[
+                TopFactor(
+                    **item.model_dump(),
+                    flag=PROTECTED_FLAG if item.feature in PROTECTED_FEATURES else None,
+                )
+                for item in explanation.top_features
+            ],
+            reasons=reasons,
             explanation=answer.text,
             citations=[
                 Citation(

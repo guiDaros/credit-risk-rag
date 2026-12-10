@@ -16,6 +16,7 @@ from creditrag.explain import ExplainError, explain_applicant, format_explanatio
 from creditrag.logging import configure_logging
 from creditrag.model import train_model
 from creditrag.rag.answer import answer_question
+from creditrag.rag.evaluate import evaluate, format_report, load_questions
 from creditrag.rag.index import E5Embedder, RagError, VectorIndex, build_index
 from creditrag.rag.llm import LLMError, create_llm
 
@@ -65,6 +66,16 @@ def build_parser() -> argparse.ArgumentParser:
     ask = rag_commands.add_parser("ask", help="answer a question, citing the documents")
     ask.add_argument("question", help="question about the policies")
     ask.set_defaults(handler=run_rag_ask)
+
+    evaluation = commands.add_parser("eval", help="evaluate parts of the project")
+    eval_commands = evaluation.add_subparsers(required=True, metavar="COMMAND")
+    eval_rag = eval_commands.add_parser("rag", help="measure retrieval and citations")
+    eval_rag.add_argument(
+        "--path",
+        type=Path,
+        help="questions file (default: <data_dir>/eval/questions.jsonl)",
+    )
+    eval_rag.set_defaults(handler=run_eval_rag)
 
     serve = commands.add_parser("serve", help="serve the HTTP API")
     serve.add_argument("--host", default="127.0.0.1", help="address to bind (default: %(default)s)")
@@ -145,6 +156,21 @@ def run_rag_ask(args: argparse.Namespace) -> None:
         for hit in hits:
             if hit.chunk.id in answer.citations:
                 print(f"  [{hit.chunk.id}] {hit.chunk.title} - {hit.chunk.heading}")
+
+
+def run_eval_rag(args: argparse.Namespace) -> None:
+    log = structlog.get_logger()
+    settings = Settings()
+    path: Path = args.path or settings.questions_path
+    try:
+        questions = load_questions(path)
+        index = VectorIndex.load(settings.index_dir)
+        llm = create_llm(settings)
+        report = evaluate(questions, index, E5Embedder(), llm)
+    except (RagError, LLMError) as exc:
+        log.error("eval_rag_failed", error=str(exc))
+        raise SystemExit(1) from exc
+    print(format_report(report))
 
 
 def run_serve(args: argparse.Namespace) -> None:

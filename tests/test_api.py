@@ -10,7 +10,9 @@ from sklearn.calibration import CalibratedClassifierCV
 
 from creditrag.api import categorical_levels, create_app
 from creditrag.cli import main
-from creditrag.explain import explain_customer
+from creditrag.explain import Explanation, FeatureContribution, explain_customer
+from creditrag.explain.labels import PROTECTED_FEATURES, PROTECTED_FLAG
+from creditrag.explain.narrative import SYSTEM_PROMPT, build_reasons
 from creditrag.rag.answer import INSUFFICIENT_EVIDENCE
 from creditrag.rag.chunking import Chunk
 from creditrag.rag.index import VectorIndex, Vectors
@@ -55,7 +57,8 @@ def test_explain_matches_the_model(
     model: CalibratedClassifierCV, features: pd.DataFrame, position: int
 ) -> None:
     row = features.iloc[[position]]
-    llm = FakeLLM("Declined above 20% [policy-05#2].")
+    quote = 'Policy [policy-05#2]: "Above 20%: declined."'
+    llm = FakeLLM(quote)
 
     response = client(model, llm).post("/explain", json=as_json(row))
 
@@ -63,9 +66,12 @@ def test_explain_matches_the_model(
     expected = explain_customer(model, row)
     body = response.json()
     assert body["probability"] == expected.calibrated_probability
-    assert body["top_factors"] == [item.model_dump() for item in expected.top_features]
+    assert body["top_factors"] == [
+        item.model_dump() | {"flag": PROTECTED_FLAG if item.feature in PROTECTED_FEATURES else None}
+        for item in expected.top_features
+    ]
     assert len(body["top_factors"]) == 5
-    assert body["explanation"] == "Declined above 20% [policy-05#2]."
+    assert body["explanation"] == quote
     assert body["citations"] == [
         {
             "id": "policy-05#2",
@@ -74,9 +80,14 @@ def test_explain_matches_the_model(
             "text": "Above 20%: declined.",
         }
     ]
-    [(_, prompt)] = llm.calls
+    reasons = build_reasons(expected)
+    assert body["reasons"] == [item.model_dump() for item in reasons]
+    [(system, prompt)] = llm.calls
+    assert system == SYSTEM_PROMPT
+    assert "Never output raw column\nnames." in system
     assert "Above 20%: declined." in prompt
-    assert all(item.feature in prompt for item in expected.top_features)
+    assert all(item.label in prompt for item in reasons)
+    assert not any(item.feature in prompt for item in expected.top_features)
 
 
 @pytest.mark.parametrize("payload", [{}, {"AMT_CREDIT": None, "NAME_CONTRACT_TYPE": None}])
@@ -99,6 +110,70 @@ def test_reply_without_citation_is_withheld(model: CalibratedClassifierCV) -> No
 
     assert response.json()["explanation"] == INSUFFICIENT_EVIDENCE
     assert response.json()["citations"] == []
+
+
+def test_invented_reason_is_withheld_and_the_reasons_are_kept(
+    model: CalibratedClassifierCV, features: pd.DataFrame
+) -> None:
+    reply = (
+        "Factor: high debt payments relative to income (raises risk)\n"
+        'Policy [policy-05#2]: "Above 20%: declined."'
+    )
+    row = features.iloc[[0]]
+
+    body = client(model, FakeLLM(reply)).post("/explain", json=as_json(row)).json()
+
+    assert body["explanation"] == INSUFFICIENT_EVIDENCE
+    assert body["citations"] == []
+    assert body["reasons"] == [
+        item.model_dump() for item in build_reasons(explain_customer(model, row))
+    ]
+    assert len(body["reasons"]) == 5
+
+
+@pytest.mark.parametrize(
+    ("extra_line", "accepted"),
+    [
+        ("", True),
+        ("Factor: the applicant's age (raises risk)", False),
+        ("Factor: another item of application data (lowers risk)", False),
+    ],
+)
+def test_protected_factor_is_flagged_and_is_not_a_reason(
+    model: CalibratedClassifierCV,
+    monkeypatch: pytest.MonkeyPatch,
+    extra_line: str,
+    accepted: bool,
+) -> None:
+    explanation = Explanation(
+        calibrated_probability=0.3,
+        base_value=0.0,
+        top_features=[
+            FeatureContribution(feature="DAYS_BIRTH", shap_value=0.9, direction="raises risk"),
+            FeatureContribution(feature="AMT_CREDIT", shap_value=0.5, direction="raises risk"),
+            FeatureContribution(
+                feature="NAME_FAMILY_STATUS", shap_value=-0.1, direction="lowers risk"
+            ),
+        ],
+    )
+    monkeypatch.setattr("creditrag.api.explain_customer", lambda model, row: explanation)
+    quote = 'Policy [policy-05#2]: "Above 20%: declined."'
+    llm = FakeLLM(f"Factor: the amount of the loan (raises risk)\n{quote}\n{extra_line}")
+
+    body = client(model, llm).post("/explain", json={}).json()
+
+    assert [(item["feature"], item["flag"]) for item in body["top_factors"]] == [
+        ("DAYS_BIRTH", PROTECTED_FLAG),
+        ("AMT_CREDIT", None),
+        ("NAME_FAMILY_STATUS", PROTECTED_FLAG),
+    ]
+    assert body["reasons"] == [{"label": "the amount of the loan", "direction": "raises risk"}]
+    assert (body["explanation"] != INSUFFICIENT_EVIDENCE) == accepted
+    assert "age" not in body["explanation"].split()
+    assert "family" not in body["explanation"]
+    [(_, prompt)] = llm.calls
+    assert "applicant's age" not in prompt
+    assert "family status" not in prompt
 
 
 def test_unknown_keys_are_rejected(model: CalibratedClassifierCV) -> None:
