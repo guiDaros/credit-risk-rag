@@ -31,3 +31,20 @@ uv run creditrag data check             # or: --path path/to/file.csv
 ```
 
 See [ADR 0001](docs/adr/0001-home-credit-dataset.md).
+
+## Model
+
+Train, calibrate and evaluate the default-probability model on the same file:
+
+```sh
+uv run creditrag model train            # or: --path path/to/file.csv
+```
+
+The model, its test metrics and a reliability table are written to `models/`. On the full dataset,
+with the default seed, the test metrics are:
+
+| AUC    | KS     | Gini   | Brier  |
+| ------ | ------ | ------ | ------ |
+| 0.7576 | 0.3799 | 0.5152 | 0.0677 |
+
+Gender is not a model input. See the [model card](docs/model-card.md) for details and limitations.

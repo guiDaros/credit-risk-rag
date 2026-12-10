@@ -11,6 +11,7 @@ import structlog
 from creditrag.config import Settings
 from creditrag.data import DataCheckError, check_applications
 from creditrag.logging import configure_logging
+from creditrag.model import train_model
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,6 +33,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check.set_defaults(handler=run_data_check)
 
+    model = commands.add_parser("model", help="work with the default-probability model")
+    model_commands = model.add_subparsers(required=True, metavar="COMMAND")
+    train = model_commands.add_parser("train", help="train, calibrate and evaluate the model")
+    train.add_argument(
+        "--path",
+        type=Path,
+        help="CSV file to train on (default: <data_dir>/raw/application_train.csv)",
+    )
+    train.set_defaults(handler=run_model_train)
+
     return parser
 
 
@@ -44,6 +55,24 @@ def run_data_check(args: argparse.Namespace) -> None:
         log.error("data_check_failed", path=str(path), error=str(exc))
         raise SystemExit(1) from exc
     log.info("data_check_passed", path=str(path), **asdict(summary))
+
+
+def run_model_train(args: argparse.Namespace) -> None:
+    log = structlog.get_logger()
+    settings = Settings()
+    path: Path = args.path or settings.application_path
+    try:
+        metrics = train_model(path, settings.model_dir, settings.random_state)
+    except DataCheckError as exc:
+        log.error("model_train_failed", path=str(path), error=str(exc))
+        raise SystemExit(1) from exc
+    log.info(
+        "model_train_passed",
+        path=str(path),
+        model_dir=str(settings.model_dir),
+        random_state=settings.random_state,
+        **asdict(metrics),
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> None:
