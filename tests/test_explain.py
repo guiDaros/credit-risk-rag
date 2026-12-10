@@ -5,13 +5,11 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
-from lightgbm import LGBMClassifier
 from sklearn.calibration import CalibratedClassifierCV
 
 from creditrag.cli import main
 from creditrag.data import load_applications
 from creditrag.explain import explain_customer, shap_values
-from creditrag.model import build_features
 
 FIXTURE = Path(__file__).parent / "fixtures" / "application_sample.csv"
 
@@ -22,21 +20,6 @@ def isolated_cwd(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     for name in ("DATA_DIR", "MODEL_DIR", "RANDOM_STATE"):
         monkeypatch.delenv(f"CREDITRAG_{name}", raising=False)
-
-
-@pytest.fixture(scope="module")
-def features() -> pd.DataFrame:
-    return build_features(load_applications(FIXTURE))
-
-
-@pytest.fixture(scope="module")
-def model(features: pd.DataFrame) -> CalibratedClassifierCV:
-    # With the default min_child_samples=20 the trees cannot split 50 rows, so every SHAP value
-    # would be zero and the tests would prove nothing.
-    classifier = LGBMClassifier(min_child_samples=2, random_state=0, verbose=-1)
-    model = CalibratedClassifierCV(classifier, method="isotonic", cv=3)
-    model.fit(features, load_applications(FIXTURE)["TARGET"])
-    return model
 
 
 def raw_scores(model: CalibratedClassifierCV, rows: pd.DataFrame) -> np.ndarray:
