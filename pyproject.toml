@@ -8,8 +8,10 @@ dependencies = [
     "joblib>=1.6.0",
     "lightgbm>=4.7.0",
     "pandas>=3.1.2",
+    "pydantic>=2.14.4",
     "pydantic-settings>=2.6",
     "scikit-learn>=1.10.0",
+    "shap>=0.54.1",
     "structlog>=24.4",
 ]
 
@@ -46,7 +48,7 @@ files = ["src", "tests"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["joblib", "sklearn.*"]
+module = ["joblib", "shap", "sklearn.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
