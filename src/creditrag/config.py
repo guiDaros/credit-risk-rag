@@ -15,3 +15,7 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
     model_dir: Path = Path("models")
+
+    @property
+    def application_path(self) -> Path:
+        return self.data_dir / "raw" / "application_train.csv"
