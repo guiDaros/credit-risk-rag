@@ -36,5 +36,9 @@ class Settings(BaseSettings):
         return self.data_dir / "docs"
 
     @property
+    def questions_path(self) -> Path:
+        return self.data_dir / "eval" / "questions.jsonl"
+
+    @property
     def index_dir(self) -> Path:
         return self.model_dir / "rag"
