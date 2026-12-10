@@ -5,14 +5,19 @@ description = "Retrieval-augmented generation for credit risk."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "anthropic>=2.19.0",
+    "faiss-cpu>=1.16.1",
+    "httpx>=0.29.0",
     "joblib>=1.6.0",
     "lightgbm>=4.7.0",
     "pandas>=3.1.2",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.6",
     "scikit-learn>=1.10.0",
+    "sentence-transformers>=6.3.0",
     "shap>=0.54.1",
     "structlog>=24.4",
+    "torch>=2.15.0",
 ]
 
 [project.scripts]
@@ -48,10 +53,23 @@ files = ["src", "tests"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["joblib", "shap", "sklearn.*"]
+module = ["faiss", "joblib", "shap", "sklearn.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config"]
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # Raised on Windows without Developer Mode when the embedding model is first downloaded.
+    "ignore:`huggingface_hub` cache-system uses symlinks:UserWarning",
+]
+
+# PyPI's Linux wheels of torch bundle CUDA (several GB). Embedding runs on CPU.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

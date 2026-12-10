@@ -13,6 +13,9 @@ from creditrag.data import DataCheckError, check_applications
 from creditrag.explain import ExplainError, explain_applicant, format_explanation
 from creditrag.logging import configure_logging
 from creditrag.model import train_model
+from creditrag.rag.answer import answer_question
+from creditrag.rag.index import E5Embedder, RagError, VectorIndex, build_index
+from creditrag.rag.llm import LLMError, create_llm
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,6 +55,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="CSV file with the applicant (default: <data_dir>/raw/application_train.csv)",
     )
     explain.set_defaults(handler=run_explain)
+
+    rag = commands.add_parser("rag", help="ask questions about the policy documents")
+    rag_commands = rag.add_subparsers(required=True, metavar="COMMAND")
+    index = rag_commands.add_parser("index", help="index the documents in <data_dir>/docs")
+    index.set_defaults(handler=run_rag_index)
+    ask = rag_commands.add_parser("ask", help="answer a question, citing the documents")
+    ask.add_argument("question", help="question about the policies")
+    ask.set_defaults(handler=run_rag_ask)
 
     return parser
 
@@ -95,6 +106,38 @@ def run_explain(args: argparse.Namespace) -> None:
         log.error("explain_failed", path=str(path), error=str(exc))
         raise SystemExit(1) from exc
     print(format_explanation(args.sk_id_curr, explanation))
+
+
+def run_rag_index(args: argparse.Namespace) -> None:
+    log = structlog.get_logger()
+    settings = Settings()
+    try:
+        chunks = build_index(settings.docs_dir, settings.index_dir, E5Embedder())
+    except RagError as exc:
+        log.error("rag_index_failed", error=str(exc))
+        raise SystemExit(1) from exc
+    log.info("rag_index_passed", chunks=len(chunks), index_dir=str(settings.index_dir))
+
+
+def run_rag_ask(args: argparse.Namespace) -> None:
+    log = structlog.get_logger()
+    settings = Settings()
+    question: str = args.question
+    try:
+        # The index and the settings are checked first: loading the embedding model takes seconds.
+        index = VectorIndex.load(settings.index_dir)
+        llm = create_llm(settings)
+        hits = index.search(question, E5Embedder())
+        answer = answer_question(question, hits, llm)
+    except (RagError, LLMError) as exc:
+        log.error("rag_ask_failed", error=str(exc))
+        raise SystemExit(1) from exc
+    print(answer.text)
+    if answer.citations:
+        print("\nSources:")
+        for hit in hits:
+            if hit.chunk.id in answer.citations:
+                print(f"  [{hit.chunk.id}] {hit.chunk.title} - {hit.chunk.heading}")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
