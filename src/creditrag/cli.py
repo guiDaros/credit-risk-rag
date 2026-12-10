@@ -7,7 +7,9 @@ from importlib.metadata import version
 from pathlib import Path
 
 import structlog
+import uvicorn
 
+from creditrag.api import load_app
 from creditrag.config import Settings
 from creditrag.data import DataCheckError, check_applications
 from creditrag.explain import ExplainError, explain_applicant, format_explanation
@@ -63,6 +65,11 @@ def build_parser() -> argparse.ArgumentParser:
     ask = rag_commands.add_parser("ask", help="answer a question, citing the documents")
     ask.add_argument("question", help="question about the policies")
     ask.set_defaults(handler=run_rag_ask)
+
+    serve = commands.add_parser("serve", help="serve the HTTP API")
+    serve.add_argument("--host", default="127.0.0.1", help="address to bind (default: %(default)s)")
+    serve.add_argument("--port", type=int, default=8000, help="port (default: %(default)s)")
+    serve.set_defaults(handler=run_serve)
 
     return parser
 
@@ -138,6 +145,16 @@ def run_rag_ask(args: argparse.Namespace) -> None:
         for hit in hits:
             if hit.chunk.id in answer.citations:
                 print(f"  [{hit.chunk.id}] {hit.chunk.title} - {hit.chunk.heading}")
+
+
+def run_serve(args: argparse.Namespace) -> None:
+    log = structlog.get_logger()
+    try:
+        app = load_app(Settings())
+    except (ExplainError, RagError, LLMError) as exc:
+        log.error("serve_failed", error=str(exc))
+        raise SystemExit(1) from exc
+    uvicorn.run(app, host=args.host, port=args.port)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
