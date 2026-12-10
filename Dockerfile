@@ -1,4 +1,4 @@
-# The API only. The trained model and the policy index are mounted at /app/models.
+# The API only. The trained model and the policy chunks are mounted at /app/models.
 FROM python:3.12-slim
 
 # LightGBM needs the OpenMP runtime, which the slim image does not have.
@@ -22,10 +22,8 @@ COPY README.md ./
 COPY src ./src
 RUN uv sync --locked --no-dev --no-editable --no-cache
 
-# The embedding model is downloaded here on first start. The directory is created with the right
-# owner so that a named volume mounted on it is writable.
-RUN useradd --create-home app && mkdir /app/hf-cache && chown app /app/hf-cache
-ENV HF_HOME=/app/hf-cache
+# The API does not embed anything, so it downloads no model.
+RUN useradd --create-home app
 USER app
 
 EXPOSE 8000

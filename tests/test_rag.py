@@ -8,6 +8,7 @@ import pytest
 from creditrag.cli import main
 from creditrag.config import Settings
 from creditrag.rag.answer import INSUFFICIENT_EVIDENCE, answer_question, parse_citations
+from creditrag.rag.bm25 import BM25
 from creditrag.rag.chunking import Chunk, chunk_document, load_chunks, split_text
 from creditrag.rag.index import E5Embedder, Hit, VectorIndex, build_index
 from creditrag.rag.llm import FakeLLM, LLMError, OllamaClient, create_llm
@@ -95,7 +96,23 @@ def test_retrieves_known_question_from_saved_index(tmp_path: Path, embedder: E5E
         "Proof of income for employees",
     )
     assert [h.score for h in hits] == sorted((h.score for h in hits), reverse=True)
-    assert hits[0].score <= 1.0 + 1e-6
+    # First by meaning and first by words is the highest fused score there is.
+    assert hits[0].score <= 2 / 61 + 1e-9
+
+
+def test_word_matching_finds_a_sentence_the_embedding_ranks_low(embedder: E5Embedder) -> None:
+    index = VectorIndex.build(load_chunks(DOCS_DIR), embedder)
+
+    hits = index.search("Is it enough to tell an applicant that their score was low?", embedder)
+
+    assert "policy-04#2" in [h.chunk.id for h in hits[:3]]
+
+
+def test_bm25_scores_only_shared_words() -> None:
+    scores = BM25(["Low scores are explained.", "Bank statements."]).scores("a low score")
+
+    assert scores[0] > 0
+    assert scores[1] == 0
 
 
 @pytest.mark.parametrize(
@@ -113,7 +130,14 @@ def test_parse_citations(text: str, expected: list[str]) -> None:
 
 @pytest.mark.parametrize(
     "reply",
-    ["Above 45% is declined.", "Above 45% is declined [policy-99#1].", "", INSUFFICIENT_EVIDENCE],
+    [
+        "Above 45% is declined.",
+        "Above 45% is declined [policy-99#1].",
+        # In the corpus, but not among the retrieved chunks.
+        "Above 45% is declined [policy-01#1].",
+        "",
+        INSUFFICIENT_EVIDENCE,
+    ],
 )
 def test_reply_without_valid_citation_is_withheld(reply: str) -> None:
     answer = answer_question("When?", [hit("policy-03#2")], FakeLLM(reply))

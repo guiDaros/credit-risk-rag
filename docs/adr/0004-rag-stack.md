@@ -17,7 +17,12 @@ corpus is five short, fictional documents in `data/docs/`, about two dozen chunk
   `passage: ` and `query: ` prefixes the model was trained with. Vectors are normalized. The model is
   small, runs without an API and also handles questions in languages other than English.
 - **Index.** FAISS `IndexFlatIP`, saved in `models/rag/`. Search is exact, and with unit vectors the
-  inner product is cosine similarity. The four best chunks are sent to the language model.
+  inner product is cosine similarity.
+- **Ranking.** The embedding ranking is merged with a BM25 word ranking by reciprocal rank fusion,
+  and `rag ask` sends the four best chunks to the language model. Added 2026-12-10: with embeddings alone,
+  the chunk that answers one question was ranked 11th of 23, because the relevant sentence was a
+  small part of it. **BM25 was chosen on the tuning set** (q01–q40 of the eval questions), by
+  comparing options on it.
 - **Generation.** A local model through Ollama's HTTP API, called with httpx: by default NVIDIA
   Nemotron 3 Nano 4B (`Q4_K_M` GGUF), at temperature 0 and with thinking turned off. It sits behind
   an `LLMClient` protocol, so `AnthropicClient` (Claude, paid) can be selected with
@@ -35,11 +40,19 @@ factors and attributed its own wording to the policy.
 - **Protected features.** `DAYS_BIRTH`, `NAME_FAMILY_STATUS`, `CNT_CHILDREN` and `CNT_FAM_MEMBERS`
   are never reasons. They remain model inputs and are flagged in `top_factors`. A reply that names
   age or family status is rejected.
-- **Check.** In `/explain` the model may only write factor lines copied from that list and policy
-  lines that quote whole sentences of a retrieved chunk. Any other line replaces the text with
-  `insufficient evidence`; the reasons are still returned.
-- **Cost.** The text is stilted, and is often withheld: 4 of 10 applicants tried with the default
-  model. The check does not make sure the quoted sentences are the relevant ones.
+- **Decision rules only.** `/explain` does not search the policy. A mapping in
+  `creditrag/explain/narrative.py` gives the chunk of each decision-level rule: the cut-offs
+  (`policy-05#2`) and, for a decline, the notice (`policy-04#2`). The server refuses to start if
+  a chunk is not where the mapping says. No quote is tied to a factor.
+- **Check.** The model may only write factor lines copied from the reasons and policy lines that
+  quote whole sentences of those chunks. Any other line replaces the text with
+  `insufficient evidence`; the reasons are still returned. Code puts the factors first and the
+  quotes after them.
+- **No reason to give.** A decline (probability above 20%) with no usable reason sets
+  `needs_human_review`.
+- **Cost.** The text is stilted, and is sometimes withheld: it was kept for 9 of 10 applicants
+  tried with the default model. The model may quote cut-offs that do not apply, or leave out the
+  notice rule.
 - **Scope.** `rag ask` still writes free text with the citation check described above.
 
 ### Why a local model rather than a paid API
@@ -66,9 +79,11 @@ to read in full.
   or that every statement has a citation.
 - There is no similarity threshold: unrelated questions still retrieve four chunks, and refusing
   them is left to the model and the citation check.
-- On 2026-12-10, `creditrag eval rag` gave recall@3 of 96.7% (29/30) and citation validity of 100%
-  (28/28), on 30 draft questions not yet reviewed by a person, with the default local model. Two
-  replies had no citation. Answer correctness has not been measured.
+- On 2026-12-10, `creditrag eval rag` gave, on the 10 held-out questions (q41–q50), recall@3 of
+  9/10 and citation validity of 11/11; on q31–q40, 9/10 and 18/18; on q01–q30, 30/30 and 29/29.
+  q01–q40 were used to choose the ranking method, so only the held-out figures are free of that.
+  The default local model was used, no question has been reviewed by a person, and answer
+  correctness has not been measured.
 - Chunk ids depend on position, so editing a document can change them. The index has to be rebuilt
   after any change to the documents or the embedding model.
 - Tests use the real embedding model, which is downloaded on first use, also in CI. They do not call

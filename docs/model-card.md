@@ -35,6 +35,19 @@ application. Age is also a protected characteristic in many jurisdictions, with 
 and how it may be used in credit decisions. This needs a legal and fairness review before any real
 use.
 
+### Possible proxies for age or family status
+
+Three further features may carry the same information indirectly. Whether they do has not been
+measured, and they are neither removed from the model nor left out of the reasons that `/explain`
+gives.
+
+- `NAME_INCOME_TYPE`: has values such as pensioner and maternity leave.
+- `NAME_HOUSING_TYPE`: has values such as living with parents.
+- `DAYS_EMPLOYED`: length of employment tends to grow with age.
+
+`/explain` never gives `DAYS_BIRTH`, `NAME_FAMILY_STATUS`, `CNT_CHILDREN` or `CNT_FAM_MEMBERS`
+as reasons. The model still uses them.
+
 ## Split
 
 A random 80/20 split, stratified on `TARGET`, with seed 42 (`CREDITRAG_RANDOM_STATE`).
@@ -103,7 +116,8 @@ arbitrary code.
   Performance on future applications may be worse than reported, and drift is not measured.
 - **No fairness audit.** The features include protected or sensitive attributes, such as age
   (`DAYS_BIRTH`) and family status (`NAME_FAMILY_STATUS`), and others may act as proxies for them
-  or for gender. Performance and predictions have not been compared across groups.
+  or for gender, among them `NAME_INCOME_TYPE`, `NAME_HOUSING_TYPE` and `DAYS_EMPLOYED`.
+  Performance and predictions have not been compared across groups.
 - **Calibration is checked only overall.** It is measured on one random split, not per group or
   over time. Some applicants get a predicted probability of exactly 0, which understates their
   risk.

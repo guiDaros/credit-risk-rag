@@ -65,7 +65,12 @@ def answer_question(question: str, hits: list[Hit], llm: LLMClient) -> Answer:
     replaced by "insufficient evidence", and invalid ids are removed from a reply that has one.
     This checks that the ids exist, not that the chunks support what the reply says.
     """
-    reply = llm.complete(SYSTEM_PROMPT, build_prompt(question, hits)).strip()
+    return check_reply(llm.complete(SYSTEM_PROMPT, build_prompt(question, hits)), hits)
+
+
+def check_reply(reply: str, hits: list[Hit]) -> Answer:
+    """Apply the citation rule of `answer_question` to a reply."""
+    reply = reply.strip()
     retrieved = {hit.chunk.id for hit in hits}
     citations = [chunk_id for chunk_id in parse_citations(reply) if chunk_id in retrieved]
     if not citations:
