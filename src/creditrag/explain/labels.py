@@ -3,7 +3,8 @@
 Hand-written from the column names: the dataset's HomeCredit_columns_description.csv was not
 available. Only features that often reach an applicant's top five are listed. Where a name does not
 say what a column means, the label stays neutral. Protected features have no label, because they are
-never given as reasons.
+never given as reasons. A label is specific only if it names something the applicant can look at or
+change, so labels for scores, ratings, unnamed documents, the loan type and social circle are not.
 """
 
 from typing import NamedTuple
@@ -41,7 +42,7 @@ FEATURE_LABELS = {
     ),
     "NAME_CONTRACT_TYPE": Label("the type of loan", specific=False),
     "REGION_RATING_CLIENT_W_CITY": Label(
-        "a rating of the region and city where the applicant lives", specific=True
+        "a rating of the region and city where the applicant lives", specific=False
     ),
     "AMT_REQ_CREDIT_BUREAU_QRT": Label(
         "the number of recent credit bureau enquiries", specific=True
@@ -59,9 +60,9 @@ FEATURE_LABELS = {
     "DAYS_REGISTRATION": Label(
         "the time since the applicant changed their registration", specific=True
     ),
-    "FLAG_DOCUMENT_3": Label("whether a particular document was provided", specific=True),
-    "FLAG_DOCUMENT_16": Label("whether a particular document was provided", specific=True),
-    "FLAG_DOCUMENT_18": Label("whether a particular document was provided", specific=True),
+    "FLAG_DOCUMENT_3": Label("whether a particular document was provided", specific=False),
+    "FLAG_DOCUMENT_16": Label("whether a particular document was provided", specific=False),
+    "FLAG_DOCUMENT_18": Label("whether a particular document was provided", specific=False),
 }
 
 

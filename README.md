@@ -21,6 +21,12 @@ labels and quote the retrieved policy, and its reply is checked line by line.
 The model is trained on a public dataset and the policy is **fictional**. Nothing here is fit for
 decisions about real applicants.
 
+## Results
+
+- The default model reaches AUC 0.7576 and KS 0.3799 on a 20% test split of the full dataset.
+- Retrieval finds every expected chunk in the top three for 48 of 50 questions, and every citation id is valid.
+- Answer correctness is not measured yet. The details are below, under [Results in detail](#results-in-detail).
+
 ## Architecture
 
 ```mermaid
@@ -69,6 +75,16 @@ uv run creditrag data check      # validate the dataset
 uv run creditrag model train     # writes models/
 uv run creditrag rag index       # writes models/rag/
 uv run creditrag serve           # http://127.0.0.1:8000
+```
+
+### Without make
+
+```sh
+uv sync && uv run pre-commit install                    # install
+uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest   # check
+uv run creditrag model train                            # train
+uv run creditrag rag index                              # index
+uv run creditrag serve                                  # serve
 ```
 
 The first `rag index` also downloads the `intfloat/multilingual-e5-small` embedding model from
@@ -122,15 +138,16 @@ The reply has:
   has `flag` set to "protected: not used as a reason"; otherwise `flag` is `null`.
 - `reasons`: the same factors in the same order without the protected ones, each with a
   plain-language `label`, a `direction` and `specific`, which is `false` for a label that does not
-  say what to look at: the external scores, "the type of loan", the social circle and "another item
-  of application data". It can therefore hold fewer than five. Built by code,
+  say what to look at: the external scores, "the type of loan", the social circle, the document
+  flags, the region rating and "another item of application data". It can therefore hold fewer than five. Built by code,
   so it is there even when the explanation is withheld. A factor that lowers risk is listed too,
   so filter on `direction` before using these as reasons to decline.
 - `explanation`: lines that copy a reason or quote the policy, or `insufficient evidence`.
 - `needs_human_review` and `review_note`: `true`, with a note, when the probability is above the
   policy's 20% decline cut-off and no reason is usable. A usable reason raises the risk and is
   `specific`, because the policy says reasons are specific. A decline that is explained only by an
-  external score, the loan type or the social circle therefore needs review.
+  external score, the loan type, the social circle, a document flag or the region rating therefore
+  needs review.
 - `citations`: id, title, heading and text of each quoted chunk.
 
 The labels are in [labels.py](src/creditrag/explain/labels.py). They were written by hand from the
@@ -186,7 +203,7 @@ To use the paid Anthropic API, set `CREDITRAG_LLM_PROVIDER=anthropic` and
 `CREDITRAG_ANTHROPIC_API_KEY`. The question and the retrieved excerpts are then sent to Anthropic.
 See [ADR 0004](docs/adr/0004-rag-stack.md).
 
-## Results
+## Results in detail
 
 ### Default model
 
@@ -273,3 +290,8 @@ in its `correct` column (0 or 1).
   nearest sentence for an external score was "R03 recent arrears or default".
 
 See the [model card](docs/model-card.md) for more on the model.
+
+## License
+
+The code is released under the [MIT License](LICENSE). The Nemotron language model has its own
+license and is not in this repository; Ollama downloads it separately.

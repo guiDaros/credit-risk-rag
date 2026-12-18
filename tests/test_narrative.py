@@ -69,6 +69,10 @@ def test_labels_that_do_not_say_what_to_look_at_are_not_specific() -> None:
         "NAME_CONTRACT_TYPE",
         "DEF_30_CNT_SOCIAL_CIRCLE",
         "DEF_60_CNT_SOCIAL_CIRCLE",
+        "FLAG_DOCUMENT_3",
+        "FLAG_DOCUMENT_16",
+        "FLAG_DOCUMENT_18",
+        "REGION_RATING_CLIENT_W_CITY",
     }
     assert not feature_label("SOME_COLUMN").specific
 
