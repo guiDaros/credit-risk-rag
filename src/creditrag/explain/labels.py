@@ -3,8 +3,10 @@
 Hand-written from the column names: the dataset's HomeCredit_columns_description.csv was not
 available. Only features that often reach an applicant's top five are listed. Where a name does not
 say what a column means, the label stays neutral. Protected features have no label, because they are
-never given as reasons. A label is specific only if it names something the applicant can look at or
-change, so labels for scores, ratings, unnamed documents, the loan type and social circle are not.
+never given as reasons. `DAYS_EMPLOYED` has no label on purpose: the dataset uses 365243 for
+unemployed and retired applicants, and the model reads that value as a number. A label is specific
+only if it names something the applicant can look at or change, so labels for scores, ratings,
+unnamed documents, the loan type, social circle and education are not.
 """
 
 from typing import NamedTuple
@@ -32,8 +34,9 @@ FEATURE_LABELS = {
     "AMT_GOODS_PRICE": Label("the price of the goods the loan is for", specific=True),
     "ORGANIZATION_TYPE": Label("the type of organization the applicant works for", specific=True),
     "AMT_CREDIT": Label("the amount of the loan", specific=True),
-    "DAYS_EMPLOYED": Label("the length of the applicant's current employment", specific=True),
-    "NAME_EDUCATION_TYPE": Label("the applicant's level of education", specific=True),
+    # Not specific: the applicant cannot change their education in the short term, and it can act
+    # as a socioeconomic proxy.
+    "NAME_EDUCATION_TYPE": Label("the applicant's level of education", specific=False),
     "OCCUPATION_TYPE": Label("the applicant's occupation", specific=True),
     "OWN_CAR_AGE": Label("how old the applicant's car is, if any", specific=True),
     "AMT_ANNUITY": Label("the loan repayment amount", specific=True),

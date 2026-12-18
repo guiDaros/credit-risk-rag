@@ -67,6 +67,7 @@ def test_labels_that_do_not_say_what_to_look_at_are_not_specific() -> None:
         "EXT_SOURCE_2",
         "EXT_SOURCE_3",
         "NAME_CONTRACT_TYPE",
+        "NAME_EDUCATION_TYPE",
         "DEF_30_CNT_SOCIAL_CIRCLE",
         "DEF_60_CNT_SOCIAL_CIRCLE",
         "FLAG_DOCUMENT_3",

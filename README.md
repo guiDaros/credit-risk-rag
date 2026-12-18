@@ -278,8 +278,9 @@ lookups. Reference answers and questions were not changed after the run.
 
 The questions are a **draft awaiting human review**. They were written with an AI assistant from the
 same documents they test, so they are likely easier than real ones. **Answer correctness is not
-measured yet**: [data/eval/review.csv](data/eval/review.csv) holds the answers for a person to mark
-in its `correct` column (0 or 1).
+measured by a person yet**: the `correct` column (0 or 1) of [data/eval/review.csv](data/eval/review.csv)
+is an assistant pre-review of 50 answers, not a human review, and it should be checked before it is
+quoted. The 10 `heldout-v2` answers are not in that file.
 
 ## Limitations
 
@@ -298,8 +299,14 @@ in its `correct` column (0 or 1).
   said, not what the model does, and the reasons may then omit a factor that mattered.
 - **Possible proxies are not excluded.** `NAME_INCOME_TYPE` (it has values such as pensioner and
   maternity leave), `NAME_HOUSING_TYPE` (such as living with parents) and `DAYS_EMPLOYED` (which
-  tends to grow with age) may carry age or family information. They can be given as reasons.
-  Whether they act as proxies has not been measured.
+  tends to grow with age) may carry age or family information. None of the three has a label, so
+  when one of them is a reason it appears only as "another item of application data". They still
+  move the score. Whether they act as proxies has not been measured.
+- **`DAYS_EMPLOYED` has a special value.** The dataset uses 365243 for unemployed and retired
+  applicants: 55,374 of the 307,511 rows of `application_train.csv` (18.0%). The model treats that
+  value as an ordinary number, so it reads as about 1,000 years of employment. Its reason text is
+  therefore the neutral "another item of application data" and not a statement about employment.
+  Handling the value and retraining is a follow-up.
 - **The decision rules are quoted, not applied.** The model chooses which sentences of the two
   mapped chunks to quote. It may quote cut-offs that do not apply to the applicant, or leave out
   the notice rule on a decline.
