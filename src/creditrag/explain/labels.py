@@ -6,6 +6,16 @@ say what a column means, the label stays neutral. Protected features have no lab
 never given as reasons.
 """
 
+from typing import NamedTuple
+
+
+class Label(NamedTuple):
+    text: str
+    # A reason is specific if it tells the applicant what to look at or change. An external score,
+    # the type of loan and the social circle do not, and the policy requires specific reasons.
+    specific: bool
+
+
 NEUTRAL_LABEL = "another item of application data"
 
 # Age and family status, among the model's features. The model uses them; reasons never name them.
@@ -15,32 +25,49 @@ PROTECTED_FEATURES = frozenset(
 PROTECTED_FLAG = "protected: not used as a reason"
 
 FEATURE_LABELS = {
-    "EXT_SOURCE_1": "a score from an external source (source 1)",
-    "EXT_SOURCE_2": "a score from an external source (source 2)",
-    "EXT_SOURCE_3": "a score from an external source (source 3)",
-    "AMT_GOODS_PRICE": "the price of the goods the loan is for",
-    "ORGANIZATION_TYPE": "the type of organization the applicant works for",
-    "AMT_CREDIT": "the amount of the loan",
-    "DAYS_EMPLOYED": "the length of the applicant's current employment",
-    "NAME_EDUCATION_TYPE": "the applicant's level of education",
-    "OCCUPATION_TYPE": "the applicant's occupation",
-    "OWN_CAR_AGE": "how old the applicant's car is, if any",
-    "AMT_ANNUITY": "the loan repayment amount",
-    "DAYS_ID_PUBLISH": "the time since the applicant's identity document was changed",
-    "NAME_CONTRACT_TYPE": "the type of loan",
-    "REGION_RATING_CLIENT_W_CITY": "a rating of the region and city where the applicant lives",
-    "AMT_REQ_CREDIT_BUREAU_QRT": "the number of recent credit bureau enquiries",
-    "REG_CITY_NOT_LIVE_CITY": "whether the registered city differs from the city of residence",
-    "DAYS_LAST_PHONE_CHANGE": "the time since the applicant changed phone",
-    "DEF_30_CNT_SOCIAL_CIRCLE": "information about the applicant's social circle",
-    "DEF_60_CNT_SOCIAL_CIRCLE": "information about the applicant's social circle",
-    "DAYS_REGISTRATION": "the time since the applicant changed their registration",
-    "FLAG_DOCUMENT_3": "whether a particular document was provided",
-    "FLAG_DOCUMENT_16": "whether a particular document was provided",
-    "FLAG_DOCUMENT_18": "whether a particular document was provided",
+    "EXT_SOURCE_1": Label("a score from an external source (source 1)", specific=False),
+    "EXT_SOURCE_2": Label("a score from an external source (source 2)", specific=False),
+    "EXT_SOURCE_3": Label("a score from an external source (source 3)", specific=False),
+    "AMT_GOODS_PRICE": Label("the price of the goods the loan is for", specific=True),
+    "ORGANIZATION_TYPE": Label("the type of organization the applicant works for", specific=True),
+    "AMT_CREDIT": Label("the amount of the loan", specific=True),
+    "DAYS_EMPLOYED": Label("the length of the applicant's current employment", specific=True),
+    "NAME_EDUCATION_TYPE": Label("the applicant's level of education", specific=True),
+    "OCCUPATION_TYPE": Label("the applicant's occupation", specific=True),
+    "OWN_CAR_AGE": Label("how old the applicant's car is, if any", specific=True),
+    "AMT_ANNUITY": Label("the loan repayment amount", specific=True),
+    "DAYS_ID_PUBLISH": Label(
+        "the time since the applicant's identity document was changed", specific=True
+    ),
+    "NAME_CONTRACT_TYPE": Label("the type of loan", specific=False),
+    "REGION_RATING_CLIENT_W_CITY": Label(
+        "a rating of the region and city where the applicant lives", specific=True
+    ),
+    "AMT_REQ_CREDIT_BUREAU_QRT": Label(
+        "the number of recent credit bureau enquiries", specific=True
+    ),
+    "REG_CITY_NOT_LIVE_CITY": Label(
+        "whether the registered city differs from the city of residence", specific=True
+    ),
+    "DAYS_LAST_PHONE_CHANGE": Label("the time since the applicant changed phone", specific=True),
+    "DEF_30_CNT_SOCIAL_CIRCLE": Label(
+        "information about the applicant's social circle", specific=False
+    ),
+    "DEF_60_CNT_SOCIAL_CIRCLE": Label(
+        "information about the applicant's social circle", specific=False
+    ),
+    "DAYS_REGISTRATION": Label(
+        "the time since the applicant changed their registration", specific=True
+    ),
+    "FLAG_DOCUMENT_3": Label("whether a particular document was provided", specific=True),
+    "FLAG_DOCUMENT_16": Label("whether a particular document was provided", specific=True),
+    "FLAG_DOCUMENT_18": Label("whether a particular document was provided", specific=True),
 }
 
 
-def feature_label(feature: str) -> str:
-    """Return the label of a feature. Never returns the column name."""
-    return FEATURE_LABELS.get(feature, NEUTRAL_LABEL)
+NEUTRAL = Label(NEUTRAL_LABEL, specific=False)
+
+
+def feature_label(feature: str) -> Label:
+    """Return the label of a feature. Its text is never the column name."""
+    return FEATURE_LABELS.get(feature, NEUTRAL)

@@ -11,7 +11,7 @@ from typing import Literal, NamedTuple
 from pydantic import BaseModel
 
 from creditrag.explain import Explanation
-from creditrag.explain.labels import NEUTRAL_LABEL, PROTECTED_FEATURES, feature_label
+from creditrag.explain.labels import PROTECTED_FEATURES, feature_label
 from creditrag.rag.answer import INSUFFICIENT_EVIDENCE, Answer
 from creditrag.rag.chunking import Chunk
 from creditrag.rag.index import RagError
@@ -68,24 +68,31 @@ _QUOTE_MARKS = str.maketrans(dict.fromkeys('"\u201c\u201d\u2018\u2019', "'"))
 class Reason(BaseModel):
     label: str
     direction: Literal["raises risk", "lowers risk"]
+    # False for a label that does not say what to look at, such as an external score.
+    specific: bool
 
 
 def build_reasons(explanation: Explanation) -> list[Reason]:
     """Label the top SHAP factors, in their order, leaving out the protected ones."""
-    return [
-        Reason(label=feature_label(item.feature), direction=item.direction)
+    labels = [
+        (feature_label(item.feature), item.direction)
         for item in explanation.top_features
         if item.feature not in PROTECTED_FEATURES
+    ]
+    return [
+        Reason(label=label.text, direction=direction, specific=label.specific)
+        for label, direction in labels
     ]
 
 
 def lacks_decline_reason(probability: float, reasons: list[Reason]) -> bool:
     """Whether the policy declines the application and no reason can be given for it.
 
-    A reason is usable if it raises the risk and its label says what it is.
+    A reason is usable if it raises the risk and is specific: the policy requires reasons that are
+    specific, so an external score, the type of loan or the social circle is not enough.
     """
     return probability > DECLINE_ABOVE and not any(
-        item.direction == "raises risk" and item.label != NEUTRAL_LABEL for item in reasons
+        item.direction == "raises risk" and item.specific for item in reasons
     )
 
 

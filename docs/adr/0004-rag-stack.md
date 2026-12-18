@@ -49,7 +49,10 @@ factors and attributed its own wording to the policy.
   `insufficient evidence`; the reasons are still returned. Code puts the factors first and the
   quotes after them.
 - **No reason to give.** A decline (probability above 20%) with no usable reason sets
-  `needs_human_review`.
+  `needs_human_review`. A usable reason raises the risk and is `specific`, a flag on each label in
+  `labels.py`, because the policy says reasons are specific. It is false for the external scores,
+  "the type of loan" and the social circle labels, so a decline explained only by those needs a
+  person.
 - **Cost.** The text is stilted, and is sometimes withheld: it was kept for 9 of 10 applicants
   tried with the default model. The model may quote cut-offs that do not apply, or leave out the
   notice rule.
@@ -82,6 +85,10 @@ to read in full.
 - On 2026-12-10, `creditrag eval rag` gave, on the 10 held-out questions (q41–q50), recall@3 of
   9/10 and citation validity of 11/11; on q31–q40, 9/10 and 18/18; on q01–q30, 30/30 and 29/29.
   q01–q40 were used to choose the ranking method, so only the held-out figures are free of that.
+  The run was repeated on 2026-12-18 with the same figures. The held-out question not recalled is
+  q50 (identity and address; expected `policy-02#1` and `policy-02#4`, neither retrieved). The one
+  missed in q31–q40 is q34 (credit card balance in DTI; `policy-03#3` was not retrieved).
+  q41–q47 are literal lookups of one chunk, so the held-out 9/10 is mostly easy questions.
   The default local model was used, no question has been reviewed by a person, and answer
   correctness has not been measured.
 - Chunk ids depend on position, so editing a document can change them. The index has to be rebuilt
