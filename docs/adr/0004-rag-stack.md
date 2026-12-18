@@ -82,15 +82,18 @@ to read in full.
   or that every statement has a citation.
 - There is no similarity threshold: unrelated questions still retrieve four chunks, and refusing
   them is left to the model and the citation check.
-- On 2026-12-10, `creditrag eval rag` gave, on the 10 held-out questions (q41–q50), recall@3 of
-  9/10 and citation validity of 11/11; on q31–q40, 9/10 and 18/18; on q01–q30, 30/30 and 29/29.
-  q01–q40 were used to choose the ranking method, so only the held-out figures are free of that.
-  The run was repeated on 2026-12-18 with the same figures. The held-out question not recalled is
-  q50 (identity and address; expected `policy-02#1` and `policy-02#4`, neither retrieved). The one
-  missed in q31–q40 is q34 (credit card balance in DTI; `policy-03#3` was not retrieved).
-  q41–q47 are literal lookups of one chunk, so the held-out 9/10 is mostly easy questions.
-  The default local model was used, no question has been reviewed by a person, and answer
-  correctness has not been measured.
+- On 2026-12-18, `creditrag eval rag` gave, on the 60 questions, overall recall@3 of 55/60, citation
+  validity of 71/71 and a reply with a citation for 59/60. recall@3 counts a question only if every
+  expected chunk is among the top three retrieved. By group: `original` (q01–q30) 30/30, `harder`
+  (q31–q40) 9/10, `held-out` (q41–q50) 9/10 and `heldout-v2` (h01–h10) 7/10. q01–q40 were used to
+  choose the ranking method, and `held-out` was seen during tuning, so its 9/10 is not the official
+  number. `heldout-v2` is the official clean number. Its three misses are h03 (missing
+  `policy-03#2`), h06 (missing `policy-04#2`) and h08 (missing `policy-03#2`); the main chunk was
+  found in each. The other misses are q50 (identity and address; expected `policy-02#1` and
+  `policy-02#4`, neither retrieved) and q34 (credit card balance in DTI; `policy-03#3` was not
+  retrieved). q41–q47 are literal lookups of one chunk, so the `held-out` 9/10 is mostly easy
+  questions. The default local model was used, every question is marked "draft - needs human
+  review", and answer correctness has not been measured.
 - Chunk ids depend on position, so editing a document can change them. The index has to be rebuilt
   after any change to the documents or the embedding model.
 - Tests use the real embedding model, which is downloaded on first use, also in CI. They do not call

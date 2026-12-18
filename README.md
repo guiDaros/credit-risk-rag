@@ -24,7 +24,7 @@ decisions about real applicants.
 ## Results
 
 - The default model reaches AUC 0.7576 and KS 0.3799 on a 20% test split of the full dataset.
-- Retrieval finds every expected chunk in the top three for 48 of 50 questions, and every citation id is valid.
+- Retrieval finds every expected chunk in the top three for 55 of 60 questions, and every citation id is valid. The official held-out result is 7 of 10 (heldout-v2).
 - Answer correctness is not measured yet. The details are below, under [Results in detail](#results-in-detail).
 
 ## Architecture
@@ -217,21 +217,34 @@ Gender is not a model input.
 
 ### Retrieval and citations
 
-From `creditrag eval rag` on 2026-12-10, with the default local model, 23 chunks and the 50 questions
-in [data/eval/questions.jsonl](data/eval/questions.jsonl).
+From `creditrag eval rag` on 2026-12-18, with the default local model, 23 chunks and the 60 questions
+in [data/eval/questions.jsonl](data/eval/questions.jsonl). Every question is marked
+"draft - needs human review".
 
-| Metric                             | q01–q30        | q31–q40        | q41–q50        |
-| ---------------------------------- | -------------- | -------------- | -------------- |
-| Used to choose the retrieval       | yes            | yes            | **no**         |
-| recall@3                           | 30/30          | 9/10           | 9/10           |
-| Citation validity                  | 100.0% (29/29) | 100.0% (18/18) | 100.0% (11/11) |
-| Replies with at least one citation | 29/30          | 10/10          | 10/10          |
+| Metric                             | Result |
+| ---------------------------------- | ------ |
+| recall@3 (overall)                 | 55/60  |
+| Citation validity                  | 71/71  |
+| Replies with at least one citation | 59/60  |
 
-- **Tuning set and held-out set.** Adding BM25 word matching was chosen by comparing options on
+Citation validity by group was not reported for this run; only the overall 71/71 is.
+
+recall@3 by group:
+
+| Group        | Questions | recall@3 | Used to choose the retrieval                            |
+| ------------ | --------- | -------- | ------------------------------------------------------- |
+| `original`   | q01–q30   | 30/30    | yes                                                     |
+| `harder`     | q31–q40   | 9/10     | yes                                                     |
+| `held-out`   | q41–q50   | 9/10     | seen during tuning, so not the official number          |
+| `heldout-v2` | h01–h10   | 7/10     | **no**: the official clean number                       |
+
+- **Tuning set and held-out sets.** Adding BM25 word matching was chosen by comparing options on
   q01–q40: q01–q30 are simple questions and q31–q40 have two parts or need two chunks. Their numbers
-  are optimistic. q41–q50 were written afterwards and nothing was changed to suit them, but they have
-  the same author and source documents.
-- **recall@3**: every expected chunk is among the first three retrieved. `rag ask` sends four to the
+  are optimistic. q41–q50 were written afterwards, but they were seen during tuning, so they are
+  not a clean test either. Only `heldout-v2` (h01–h10) was written and run without changing anything
+  to suit it, and it has the same author and source documents as the rest.
+- **recall@3**: a question passes only if every expected chunk is among the first three retrieved.
+  A question with two expected chunks fails if either is missing. `rag ask` sends four chunks to the
   model.
 - **Citation validity**: of the ids such as `[policy-02#2]` that the model wrote, the share that
   exist in the corpus. It is measured before invalid ids are removed from the answer.
@@ -240,12 +253,17 @@ in [data/eval/questions.jsonl](data/eval/questions.jsonl).
   "the sale of an asset", and the model applies it when that chunk comes first, but not when another
   chunk is ranked above it, as here.
 
-Questions whose expected chunks were not all in the top three (re-run on 2026-12-18, same figures):
+Questions whose expected chunks were not all in the top three (run of 2026-12-18):
 
-- **Held-out, q41–q50: q50** ("What does an applicant hand over to prove who they are and where
-  they live?"). Both chunks were missed: expected `policy-02#1` and `policy-02#4`, retrieved
+- **`heldout-v2`: h03, h06 and h08.** The main chunk was found in each; the second expected chunk
+  was not.
+  - h03 (counter-offer and longer term): missing `policy-03#2`.
+  - h06 (age as a reason in a decline notice): missing `policy-04#2`.
+  - h08 (debt-to-income ratio with a card balance): missing `policy-03#2`.
+- **`held-out`: q50** ("What does an applicant hand over to prove who they are and where they
+  live?"). Both chunks were missed: expected `policy-02#1` and `policy-02#4`, retrieved
   `policy-01#1`, `policy-02#3` and `policy-04#4`.
-- **q31–q40: q34** (credit card balance in the DTI ratio, and the decline threshold). Expected
+- **`harder`: q34** (credit card balance in the DTI ratio, and the decline threshold). Expected
   `policy-03#3` and `policy-03#2`; `policy-03#3`, the card rule, was missing, and `policy-03#2`
   was found.
 

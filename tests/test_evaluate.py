@@ -47,9 +47,9 @@ def test_questions_file_matches_the_corpus() -> None:
     corpus = {chunk.id for chunk in load_chunks(DATA_DIR / "docs")}
 
     assert [item.group for item in questions] == (
-        ["original"] * 30 + ["harder"] * 10 + ["held-out"] * 10
+        ["original"] * 30 + ["harder"] * 10 + ["held-out"] * 10 + ["heldout-v2"] * 10
     )
-    assert len({item.id for item in questions}) == 50
+    assert len({item.id for item in questions}) == 60
     assert all(item.status.startswith("draft") for item in questions)
     for item in questions:
         assert {item.expected_chunk_id, *item.additional_chunk_ids} <= corpus, item.id
