@@ -172,6 +172,86 @@ column names, for features that often reach the top five. Other unprotected feat
 - If the language model cannot be reached, the status is 503.
 - There is no authentication.
 
+#### Example response
+
+The reply to the request above, as the server returned it on 2026-12-18 with the default model. No fields were removed.
+
+```json
+{
+  "probability": 0.3267560664112388,
+  "top_factors": [
+    {
+      "feature": "EXT_SOURCE_3",
+      "shap_value": 0.7951288274485565,
+      "direction": "raises risk",
+      "flag": null
+    },
+    {
+      "feature": "EXT_SOURCE_2",
+      "shap_value": 0.5790662104850592,
+      "direction": "raises risk",
+      "flag": null
+    },
+    {
+      "feature": "DAYS_ID_PUBLISH",
+      "shap_value": 0.30717911820387167,
+      "direction": "raises risk",
+      "flag": null
+    },
+    {
+      "feature": "DAYS_REGISTRATION",
+      "shap_value": 0.19927461117061304,
+      "direction": "raises risk",
+      "flag": null
+    },
+    {
+      "feature": "EXT_SOURCE_1",
+      "shap_value": 0.13137306892527414,
+      "direction": "raises risk",
+      "flag": null
+    }
+  ],
+  "reasons": [
+    {
+      "label": "a score from an external source (source 3)",
+      "direction": "raises risk",
+      "specific": false
+    },
+    {
+      "label": "a score from an external source (source 2)",
+      "direction": "raises risk",
+      "specific": false
+    },
+    {
+      "label": "the time since the applicant's identity document was changed",
+      "direction": "raises risk",
+      "specific": true
+    },
+    {
+      "label": "the time since the applicant changed their registration",
+      "direction": "raises risk",
+      "specific": true
+    },
+    {
+      "label": "a score from an external source (source 1)",
+      "direction": "raises risk",
+      "specific": false
+    }
+  ],
+  "explanation": "Factor: a score from an external source (source 3) (raises risk)\nFactor: a score from an external source (source 2) (raises risk)\nFactor: the time since the applicant's identity document was changed (raises risk)\nFactor: the time since the applicant changed their registration (raises risk)\nFactor: a score from an external source (source 1) (raises risk)\nDecision rules:\nPolicy [policy-05#2]: \"A calibrated probability of default below 10% can be approved automatically if all other rules are met. Above 20% the application is declined. The cut-offs are reviewed every quarter by the credit committee.\"",
+  "needs_human_review": false,
+  "review_note": null,
+  "citations": [
+    {
+      "id": "policy-05#2",
+      "title": "Manual Review Policy (FICTIONAL)",
+      "heading": "Score cut-offs",
+      "text": "A calibrated probability of default below 10% can be approved automatically if all other rules are\nmet. Above 20% the application is declined. The cut-offs are reviewed every quarter by the credit\ncommittee."
+    }
+  ]
+}
+```
+
 ### Features never given as reasons
 
 | Column               | Meaning        |

@@ -1,8 +1,10 @@
 [project]
 name = "credit-risk-rag"
 version = "0.1.0"
-description = "Retrieval-augmented generation for credit risk."
+description = "Credit default model with SHAP explanations and a cited RAG layer over credit policy."
 readme = "README.md"
+license = "MIT"
+authors = [{ name = "Guilherme Daros" }]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "anthropic>=2.19.0",
