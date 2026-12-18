@@ -2,6 +2,8 @@
 
 Date: 2026-12-09
 
+Last updated: 2026-12-18
+
 ## Model
 
 A LightGBM binary classifier with isotonic calibration, estimating the probability that a loan
