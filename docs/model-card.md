@@ -38,8 +38,9 @@ use.
 ### Possible proxies for age or family status
 
 Three further features may carry the same information indirectly. Whether they do has not been
-measured, and they are neither removed from the model nor left out of the reasons that `/explain`
-gives.
+measured, and they are not removed from the model. None of the three has a label in `/explain`, so
+when one of them is a reason it appears only as "another item of application data". They still move
+the score.
 
 - `NAME_INCOME_TYPE`: has values such as pensioner and maternity leave.
 - `NAME_HOUSING_TYPE`: has values such as living with parents.
@@ -121,6 +122,11 @@ arbitrary code.
 - **Calibration is checked only overall.** It is measured on one random split, not per group or
   over time. Some applicants get a predicted probability of exactly 0, which understates their
   risk.
+- **`DAYS_EMPLOYED` has a special value.** The dataset uses 365243 for unemployed and retired
+  applicants: 55,374 of the 307,511 rows of `application_train.csv` (18.0%). The model treats that
+  value as an ordinary number, so it reads as about 1,000 years of employment. Its reason text is
+  therefore the neutral "another item of application data" and not a statement about employment.
+  Handling the value and retraining is a follow-up.
 - **No tuning.** LightGBM runs with its default hyperparameters.
 - **Approved applicants only.** `TARGET` records repayment, which exists only for loans that were
   granted. The model has not been assessed on applicants who would have been rejected.

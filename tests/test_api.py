@@ -178,7 +178,8 @@ def test_protected_factor_is_flagged_and_is_not_a_reason(
         (0.3, "DAYS_BIRTH", "raises risk", True),
         (0.3, "SOME_COLUMN", "raises risk", True),
         (0.3, "AMT_CREDIT", "lowers risk", True),
-        # Raises the risk, but is not specific: an external score, the loan type, social circle.
+        # Raises the risk, but is not specific: an external score, the loan type, social circle,
+        # education, a region rating or an unnamed document.
         (0.3, "EXT_SOURCE_2", "raises risk", True),
         (0.3, "NAME_CONTRACT_TYPE", "raises risk", True),
         (0.3, "DEF_30_CNT_SOCIAL_CIRCLE", "raises risk", True),
