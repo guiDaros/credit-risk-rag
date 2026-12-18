@@ -22,7 +22,7 @@ from creditrag.rag.answer import INSUFFICIENT_EVIDENCE
 from creditrag.rag.chunking import Chunk, load_chunks
 from creditrag.rag.index import RagError
 
-REASONS = [Reason(label="the amount of the loan", direction="raises risk")]
+REASONS = [Reason(label="the amount of the loan", direction="raises risk", specific=True)]
 FACTOR = "Factor: the amount of the loan (raises risk)"
 QUOTE = 'Policy [policy-05#2]: "Above 20% the application is declined."'
 
@@ -43,14 +43,34 @@ def test_reasons_are_the_labelled_top_factors() -> None:
     )
 
     assert build_reasons(explanation) == [
-        Reason(label="a score from an external source (source 3)", direction="raises risk"),
-        Reason(label=NEUTRAL_LABEL, direction="lowers risk"),
+        Reason(
+            label="a score from an external source (source 3)",
+            direction="raises risk",
+            specific=False,
+        ),
+        Reason(label=NEUTRAL_LABEL, direction="lowers risk", specific=False),
     ]
 
 
 def test_labels_are_not_column_names() -> None:
-    assert feature_label("SOME_COLUMN") == NEUTRAL_LABEL
-    assert not any(name in label for name in FEATURE_LABELS for label in FEATURE_LABELS.values())
+    assert feature_label("SOME_COLUMN").text == NEUTRAL_LABEL
+    assert not any(
+        name in label.text for name in FEATURE_LABELS for label in FEATURE_LABELS.values()
+    )
+
+
+def test_labels_that_do_not_say_what_to_look_at_are_not_specific() -> None:
+    not_specific = {name for name, label in FEATURE_LABELS.items() if not label.specific}
+
+    assert not_specific == {
+        "EXT_SOURCE_1",
+        "EXT_SOURCE_2",
+        "EXT_SOURCE_3",
+        "NAME_CONTRACT_TYPE",
+        "DEF_30_CNT_SOCIAL_CIRCLE",
+        "DEF_60_CNT_SOCIAL_CIRCLE",
+    }
+    assert not feature_label("SOME_COLUMN").specific
 
 
 def test_valid_reply_is_accepted() -> None:
@@ -95,7 +115,7 @@ def test_consecutive_sentences_and_swapped_quote_marks_are_accepted() -> None:
 
 
 def test_a_factor_line_never_carries_a_policy_quote() -> None:
-    reasons = [*REASONS, Reason(label="the type of loan", direction="lowers risk")]
+    reasons = [*REASONS, Reason(label="the type of loan", direction="lowers risk", specific=False)]
     other = "Factor: the type of loan (lowers risk)"
     below = 'Policy [policy-05#2]: "Below 10% can be approved."'
 
@@ -123,8 +143,8 @@ def test_protected_features_are_model_columns_without_a_label(features: pd.DataF
 
 
 def test_no_label_is_taken_for_a_protected_mention() -> None:
-    for label in [*FEATURE_LABELS.values(), NEUTRAL_LABEL]:
-        reason = Reason(label=label, direction="raises risk")
+    for label in [*(item.text for item in FEATURE_LABELS.values()), NEUTRAL_LABEL]:
+        reason = Reason(label=label, direction="raises risk", specific=True)
         reply = f"Factor: {label} (raises risk)\n{QUOTE}"
 
         assert validate_reply(reply, [reason], rules()).citations == ["policy-05#2"], label

@@ -160,7 +160,9 @@ def test_protected_factor_is_flagged_and_is_not_a_reason(
         ("AMT_CREDIT", None),
         ("NAME_FAMILY_STATUS", PROTECTED_FLAG),
     ]
-    assert body["reasons"] == [{"label": "the amount of the loan", "direction": "raises risk"}]
+    assert body["reasons"] == [
+        {"label": "the amount of the loan", "direction": "raises risk", "specific": True}
+    ]
     assert (body["explanation"] != INSUFFICIENT_EVIDENCE) == accepted
     assert "age" not in body["explanation"].split()
     assert "family" not in body["explanation"]
@@ -176,6 +178,10 @@ def test_protected_factor_is_flagged_and_is_not_a_reason(
         (0.3, "DAYS_BIRTH", "raises risk", True),
         (0.3, "SOME_COLUMN", "raises risk", True),
         (0.3, "AMT_CREDIT", "lowers risk", True),
+        # Raises the risk, but is not specific: an external score, the loan type, social circle.
+        (0.3, "EXT_SOURCE_2", "raises risk", True),
+        (0.3, "NAME_CONTRACT_TYPE", "raises risk", True),
+        (0.3, "DEF_30_CNT_SOCIAL_CIRCLE", "raises risk", True),
         # Declined with a reason to give, and not declined.
         (0.3, "AMT_CREDIT", "raises risk", False),
         (0.2, "DAYS_BIRTH", "raises risk", False),
@@ -200,6 +206,24 @@ def test_decline_without_a_usable_reason_needs_human_review(
 
     assert body["needs_human_review"] is needs_review
     assert body["review_note"] == (NO_USABLE_REASON if needs_review else None)
+
+
+def test_decline_with_only_external_scores_raising_risk_needs_human_review(
+    model: CalibratedClassifierCV, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    top = [
+        FeatureContribution(feature=name, shap_value=0.5, direction="raises risk")
+        for name in ("EXT_SOURCE_1", "EXT_SOURCE_2", "EXT_SOURCE_3")
+    ]
+    top.append(FeatureContribution(feature="AMT_CREDIT", shap_value=-0.1, direction="lowers risk"))
+    explanation = Explanation(calibrated_probability=0.4, base_value=0.0, top_features=top)
+    monkeypatch.setattr("creditrag.api.explain_customer", lambda model, row: explanation)
+
+    body = client(model, FakeLLM("")).post("/explain", json={}).json()
+
+    assert body["needs_human_review"] is True
+    assert body["review_note"] == NO_USABLE_REASON
+    assert [item["specific"] for item in body["reasons"]] == [False, False, False, True]
 
 
 def test_unknown_keys_are_rejected(model: CalibratedClassifierCV) -> None:

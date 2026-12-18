@@ -121,13 +121,16 @@ The reply has:
 - `top_factors`: up to five features by column name, with their SHAP values. A protected feature
   has `flag` set to "protected: not used as a reason"; otherwise `flag` is `null`.
 - `reasons`: the same factors in the same order without the protected ones, each with a
-  plain-language `label` and a `direction`. It can therefore hold fewer than five. Built by code,
+  plain-language `label`, a `direction` and `specific`, which is `false` for a label that does not
+  say what to look at: the external scores, "the type of loan", the social circle and "another item
+  of application data". It can therefore hold fewer than five. Built by code,
   so it is there even when the explanation is withheld. A factor that lowers risk is listed too,
   so filter on `direction` before using these as reasons to decline.
 - `explanation`: lines that copy a reason or quote the policy, or `insufficient evidence`.
 - `needs_human_review` and `review_note`: `true`, with a note, when the probability is above the
-  policy's 20% decline cut-off and no reason is usable. A usable reason raises the risk and has a
-  label other than "another item of application data".
+  policy's 20% decline cut-off and no reason is usable. A usable reason raises the risk and is
+  `specific`, because the policy says reasons are specific. A decline that is explained only by an
+  external score, the loan type or the social circle therefore needs review.
 - `citations`: id, title, heading and text of each quoted chunk.
 
 The labels are in [labels.py](src/creditrag/explain/labels.py). They were written by hand from the
@@ -220,8 +223,23 @@ in [data/eval/questions.jsonl](data/eval/questions.jsonl).
   "the sale of an asset", and the model applies it when that chunk comes first, but not when another
   chunk is ranked above it, as here.
 
-A cited answer can still be wrong. On q50, retrieval missed both chunks about identity and address,
-and the model offered a bank account as proof of both, citing the eligibility rules.
+Questions whose expected chunks were not all in the top three (re-run on 2026-12-18, same figures):
+
+- **Held-out, q41–q50: q50** ("What does an applicant hand over to prove who they are and where
+  they live?"). Both chunks were missed: expected `policy-02#1` and `policy-02#4`, retrieved
+  `policy-01#1`, `policy-02#3` and `policy-04#4`.
+- **q31–q40: q34** (credit card balance in the DTI ratio, and the decline threshold). Expected
+  `policy-03#3` and `policy-03#2`; `policy-03#3`, the card rule, was missing, and `policy-03#2`
+  was found.
+
+A cited answer can still be wrong. On q50, the model offered a bank account as proof of both, citing
+the eligibility rules.
+
+**Literal lookups.** q41–q47 are lookups: one chunk, and the reference answer is a phrase that
+chunk contains, with the question sharing its words (q41 "bank account", q43 "rent and utility
+bills", q45 "recent arrears", q46 "15 business days"). Only q48 (two chunks), q49 (two chunks) and
+q50 (two chunks) need more, and q50 was the one missed. So the held-out 9/10 mostly measures easy
+lookups. Reference answers and questions were not changed after the run.
 
 The questions are a **draft awaiting human review**. They were written with an AI assistant from the
 same documents they test, so they are likely easier than real ones. **Answer correctness is not
